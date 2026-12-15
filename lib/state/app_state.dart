@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/models/user.dart';
+import '../data/remote/backend_auth.dart';
 import '../data/repositories/content_source.dart';
 import 'achievement_state.dart';
 import 'coin_reward_state.dart';
+import 'server_sync.dart';
 
 /// Overridden in main.dart once content and preferences are loaded.
 final contentProvider = Provider<AppContent>((ref) => throw UnimplementedError('contentProvider must be overridden'));
@@ -164,8 +166,22 @@ class SettingsNotifier extends Notifier<AppSettings> {
     }
   }
 
+  /// Settings the backend stores. The rest (home demo, onboarding, sign-in flag) stay on the device.
+  static const synced = ['themeMode', 'lang', 'sound', 'haptics', 'streakReminder', 'leagueUpdates', 'judgmentOfDay', 'friendChallenges', 'examAlerts', 'hindiRights', 'reminderHour', 'reminderMinute', 'dailyGoalMin', 'examDays', 'explanation', 'goalId'];
+
   void update(AppSettings Function(AppSettings s) f) {
+    final before = state.toJson();
     state = f(state);
+    ref.read(prefsProvider).setString(_key, jsonEncode(state.toJson()));
+    final after = state.toJson();
+    final changed = {for (final k in synced) if (before[k] != after[k]) k: after[k]};
+    if (changed.isNotEmpty) ref.read(serverSyncProvider.notifier).pushSettings(changed);
+  }
+
+  /// Adopts the backend's copy (after sign-in, on another device).
+  void applyServer(Map<String, dynamic> j) {
+    final merged = {...state.toJson(), for (final k in synced) if (j[k] != null) k: j[k]};
+    state = AppSettings.fromJson(merged.cast<String, dynamic>());
     ref.read(prefsProvider).setString(_key, jsonEncode(state.toJson()));
   }
 }
@@ -176,11 +192,25 @@ final settingsProvider = NotifierProvider<SettingsNotifier, AppSettings>(Setting
 class UserNotifier extends Notifier<UserProfile> {
   static const _key = 'profile_v1';
 
+  /// Profile fields the learner typed on this device and the server has not confirmed yet. Only these are ever
+  /// uploaded: the demo profile (city, college, bio, phone ...) is never sent to a real account.
+  static const _kTyped = 'profile_typed_fields_v1';
+  static const _uploadable = ['name', 'handle', 'city', 'college', 'bio', 'phone'];
+
+  /// Shown for a signed-in learner whose account has no name yet.
+  static const defaultName = 'Learner';
+
+  /// A signed-in learner's profile before the server's copy is loaded: nothing from the demo profile.
+  static UserProfile blank(UserProfile base, {String name = '', String email = ''}) =>
+      base.copyWith(name: name.trim().isEmpty ? defaultName : name.trim(), handle: '', city: '', bio: '', college: '', email: email, phone: '', joined: '');
+
   @override
   UserProfile build() {
     final base = ref.read(contentProvider).user;
     final raw = ref.read(prefsProvider).getString(_key);
-    if (raw == null) return base;
+    final auth = BackendAuth.instance;
+    final real = auth.signedIn && !auth.isAnonymous;
+    if (raw == null) return real ? blank(base, email: auth.email ?? '') : base;
     try {
       final j = jsonDecode(raw) as Map<String, dynamic>;
       return base.copyWith(
@@ -191,6 +221,7 @@ class UserNotifier extends Notifier<UserProfile> {
         college: j['college'] as String?,
         email: j['email'] as String?,
         phone: j['phone'] as String?,
+        joined: j['joined'] as String?,
       );
     } catch (_) {
       return base;
@@ -208,18 +239,104 @@ class UserNotifier extends Notifier<UserProfile> {
             'college': state.college,
             'email': state.email,
             'phone': state.phone,
+            'joined': state.joined,
           }),
         );
   }
 
+  Set<String> _typed() => {...?ref.read(prefsProvider).getStringList(_kTyped)};
+  void _setTyped(Set<String> v) {
+    final p = ref.read(prefsProvider);
+    if (v.isEmpty) {
+      p.remove(_kTyped);
+    } else {
+      p.setStringList(_kTyped, v.toList());
+    }
+  }
+
+  Map<String, String> _values() => {'name': state.name, 'handle': state.handle, 'city': state.city, 'college': state.college, 'bio': state.bio, 'phone': state.phone};
+
+  /// The profile fields the learner typed here and that still have to be uploaded. Empty means nothing to send.
+  Map<String, String> typedProfile() {
+    final t = _typed();
+    final v = _values();
+    return {for (final k in _uploadable) if (t.contains(k)) k: v[k]!};
+  }
+
+  /// After an upload: forget the fields that were sent, unless they were changed again meanwhile.
+  void markUploaded(Map<String, String> sent) {
+    final v = _values();
+    _setTyped(_typed().where((k) => !(sent.containsKey(k) && sent[k] == v[k])).toSet());
+  }
+
+  /// Another account is now signed in here: start from an empty profile (not the demo one) and drop whatever
+  /// was waiting to upload. The server's copy is then loaded with [adoptServerProfile].
+  void startAccount({String name = '', String email = ''}) {
+    state = blank(state, name: name, email: email);
+    _persist();
+    _setTyped({});
+  }
+
+  /// The server's profile replaces what is shown, empty values included. Skipped while the learner has edits that
+  /// have not been uploaded yet (those win and are sent first). Returns true when it was applied.
+  bool adoptServerProfile(Map<String, dynamic> j) {
+    if (_typed().isNotEmpty) return false;
+    String s(String k) => j[k] is String ? (j[k] as String).trim() : '';
+    final email = s('email');
+    state = state.copyWith(
+      name: s('name').isEmpty ? defaultName : s('name'),
+      handle: s('handle'),
+      city: s('city'),
+      college: s('college'),
+      bio: s('bio'),
+      email: email.isEmpty ? (BackendAuth.instance.email ?? '') : email,
+      phone: s('phone'),
+      joined: s('joined'),
+    );
+    _persist();
+    return true;
+  }
+
+  /// A change made by the learner. Only fields whose value really changed count as typed (the edit screen passes
+  /// every field, including ones that still hold demo values).
   void edit({String? name, String? handle, String? city, String? bio, String? college, String? email, String? phone}) {
+    final before = _values();
     state = state.copyWith(name: name, handle: handle, city: city, bio: bio, college: college, email: email, phone: phone);
     _persist();
+    final now = _values();
+    final changed = {for (final k in _uploadable) if (before[k] != now[k]) k};
+    if (changed.isNotEmpty) _setTyped({..._typed(), ...changed});
   }
 
   void rename(String name) => edit(name: name);
   void setPro(bool v) => state = state.copyWith(isPro: v);
   void addFollowing(int n) => state = state.copyWith(following: state.following + n);
+  /// Totals as the backend holds them. When the backend pays rewards they replace the local figures (no adding);
+  /// otherwise the local totals are left alone.
+  void syncFromServer(Map<String, dynamic> j, {bool announceCoins = false}) {
+    if (j['rewardsEnabled'] != true) return;
+    int? n(String k) => (j[k] as num?)?.toInt();
+    final before = state;
+    final coins = n('coins');
+    state = state.copyWith(
+      lifetimeXp: n('lifetimeXp'),
+      coins: coins,
+      streak: n('streak'),
+      bestStreak: n('bestStreak'),
+      questionsAnswered: n('questionsAnswered'),
+      accuracy: (j['accuracy'] as num?)?.toDouble(),
+      battlesWon: n('battlesWon'),
+      battlesLost: n('battlesLost'),
+      leagueIndex: n('leagueIndex'),
+    );
+    if (announceCoins && coins != null && coins > before.coins) {
+      ref.read(coinRewardProvider.notifier).publish(amount: coins - before.coins, balanceAfter: coins);
+    }
+  }
+
+  /// This week's points as the backend ranks them (league standings).
+  void setWeeklyXp(int v) => state = state.copyWith(weeklyXp: v);
+
   void applyProgress({int? xp, int? weeklyXp, int? streak, int? coins}) {
     final before = state;
     state = state.copyWith(

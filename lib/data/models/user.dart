@@ -79,13 +79,14 @@ class UserProfile {
     int? leagueIndex,
     String? email,
     String? phone,
+    String? joined,
   }) =>
       UserProfile(
         name: name ?? this.name,
         handle: handle ?? this.handle,
         city: city ?? this.city,
         goalId: goalId ?? this.goalId,
-        joined: joined,
+        joined: joined ?? this.joined,
         bio: bio ?? this.bio,
         college: college ?? this.college,
         following: following ?? this.following,

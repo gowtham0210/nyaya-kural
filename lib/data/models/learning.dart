@@ -64,6 +64,10 @@ class Question {
   final int difficulty;
   final int chosenPct;
   final String? memoryTrick;
+
+  /// False for a question whose answer this device does not hold: the public content document carries no answers,
+  /// so such a question is scored by the backend (see QuizServer).
+  bool get hasAnswer => answer >= 0 && answer < options.length;
 }
 
 /// Reading passage shared by several questions (CLAT-style).
@@ -140,4 +144,51 @@ class ChatMsg {
   final String text;
   final List<String> sources;
   final List<String> followUps;
+}
+
+/// The quiz behind the Home "Today's daily quiz" card.
+///
+/// [date] is `yyyy-MM-dd`. An empty date marks the everyday default, used on
+/// days that have no quiz of their own.
+class DailyQuiz {
+  const DailyQuiz({
+    required this.id,
+    required this.title,
+    required this.chip,
+    required this.questionIds,
+    this.date = '',
+    this.minutes = 4,
+    this.xp = 50,
+  });
+
+  final String id;
+  final String date;
+
+  /// Headline on the Home card ("5 questions on BNS and Constitution").
+  final String title;
+
+  /// Small label above each question while playing.
+  final String chip;
+  final List<String> questionIds;
+  final int minutes;
+  final int xp;
+}
+
+String ymd(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+/// Today's quiz: one scheduled for today, else the undated everyday default,
+/// else the most recent past one. Null when the list is empty.
+DailyQuiz? pickDailyQuiz(Iterable<DailyQuiz> all, [DateTime? now]) {
+  final today = ymd(now ?? DateTime.now());
+  DailyQuiz? exact, fallback, past;
+  for (final q in all) {
+    if (q.date.isEmpty) {
+      fallback ??= q;
+    } else if (q.date == today) {
+      exact ??= q;
+    } else if (q.date.compareTo(today) < 0 && (past == null || q.date.compareTo(past.date) > 0)) {
+      past = q;
+    }
+  }
+  return exact ?? fallback ?? past;
 }
