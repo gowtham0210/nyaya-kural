@@ -162,7 +162,7 @@ class BattleController extends Notifier<BattleState?> {
   late QuizServer _quiz = _newQuiz();
   int _ticket = 0;
   Duration pollEvery = const Duration(seconds: 2);
-  int maxSearchPolls = 10; // about 20 seconds, then Owl Bot steps in
+  int maxSearchPolls = 7; // 7 polls x 2 s, about 15 seconds with the requests, then Owl Bot steps in
 
   /// Tests.
   void useApi(ArenaApi a) => _api = a;
