@@ -322,7 +322,7 @@ class PromotionScreen extends ConsumerWidget {
         const SizedBox(height: 12),
         GroupCard(children: [
           const ListRow(icon: 'quiz', title: 'Daily quiz', trailingText: '+20 XP', chevron: false),
-          const ListRow(icon: 'sports_mma', title: 'Win a battle', trailingText: '+30 XP', chevron: false),
+          const ListRow(icon: 'sports_mma', title: 'Win a battle', trailingText: 'No XP yet', chevron: false),
           const ListRow(icon: 'workspace_premium', title: 'Mock exam section', trailingText: '+40 XP', chevron: false),
         ]),
       ]),
