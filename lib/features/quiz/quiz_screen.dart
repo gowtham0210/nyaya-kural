@@ -183,7 +183,7 @@ class _QuizScreenState extends ConsumerState<QuizScreen> {
                               text: q.options[i],
                               state: stateOf(i),
                               onTap: s.checked ? null : () => ctl.select(i),
-                              trailing: s.checked && i == s.answerOf(q) ? (q.chosenPct > 0 ? '${q.chosenPct}% chose' : null) : (s.checked && i == s.selected ? 'Your answer' : (s.pollPct != null && !s.checked ? '${s.pollPct![i]}%' : null)),
+                              trailing: s.checked && i == s.answerOf(q) ? null : (s.checked && i == s.selected ? 'Your answer' : (s.pollPct != null && !s.checked ? '${s.pollPct![i]}%' : null)),
                             ),
                           ),
                         ),
@@ -194,8 +194,6 @@ class _QuizScreenState extends ConsumerState<QuizScreen> {
                         Row(
                           children: [
                             _Power(icon: 'contrast', label: '50-50', count: s.fifty, onTap: ctl.useFifty),
-                            const SizedBox(width: 8),
-                            _Power(icon: 'skip_next', label: 'Adjourn', count: s.adjourn, onTap: ctl.useAdjourn),
                             const SizedBox(width: 8),
                             _Power(icon: 'groups', label: 'Poll', count: s.poll, onTap: ctl.usePoll),
                           ],

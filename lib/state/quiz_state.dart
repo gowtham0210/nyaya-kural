@@ -6,6 +6,7 @@ import '../data/models/learning.dart';
 import '../data/remote/quiz_server.dart';
 import '../data/repositories/content_source.dart';
 import 'app_state.dart';
+import 'account.dart';
 import 'progress_state.dart';
 import 'server_sync.dart';
 
@@ -56,9 +57,9 @@ class QuizState {
     this.combo = 0,
     this.hidden = const {},
     this.fifty = 2,
-    this.adjourn = 1,
-    this.poll = 1,
+    this.poll = 2,
     this.pollPct,
+    this.lifelineBusy = false,
     this.finished = false,
     this.revealed = const {},
     this.checking = false,
@@ -75,9 +76,11 @@ class QuizState {
   /// Options removed by 50-50 for the current question.
   final Set<int> hidden;
   final int fifty;
-  final int adjourn;
   final int poll;
   final List<int>? pollPct;
+
+  /// True while the backend is answering a lifeline request.
+  final bool lifelineBusy;
   final bool finished;
 
   /// Feedback the backend gave for questions this device holds no answer for (question id to feedback).
@@ -120,9 +123,9 @@ class QuizState {
     int? combo,
     Set<int>? hidden,
     int? fifty,
-    int? adjourn,
     int? poll,
     List<int>? Function()? pollPct,
+    bool? lifelineBusy,
     bool? finished,
     Map<String, ServerFeedback>? revealed,
     bool? checking,
@@ -137,9 +140,9 @@ class QuizState {
         combo: combo ?? this.combo,
         hidden: hidden ?? this.hidden,
         fifty: fifty ?? this.fifty,
-        adjourn: adjourn ?? this.adjourn,
         poll: poll ?? this.poll,
         pollPct: pollPct == null ? this.pollPct : pollPct(),
+        lifelineBusy: lifelineBusy ?? this.lifelineBusy,
         finished: finished ?? this.finished,
         revealed: revealed ?? this.revealed,
         checking: checking ?? this.checking,
@@ -246,61 +249,82 @@ class QuizController extends Notifier<QuizState?> {
     state = s.copyWith(index: s.index + 1, selected: () => null, checked: false, hidden: {}, pollPct: () => null, notice: () => null);
   }
 
-  void useFifty() {
+  /// 50-50 and Poll are decided by the backend (it holds the answer and the real votes). Nothing is used up unless it
+  /// succeeded, a retry for the same question returns the same result, and the answer is never sent to this device.
+  Future<LifelineResult?> _lifeline(bool poll) async {
     final s = state;
     final q = current;
-    if (s == null || q == null || !q.hasAnswer || s.fifty <= 0 || s.checked || s.hidden.isNotEmpty) return;
-    final wrong = [for (var i = 0; i < q.options.length; i++) if (i != q.answer) i]..shuffle();
-    state = s.copyWith(hidden: wrong.take(2).toSet(), fifty: s.fifty - 1, selected: () => s.selected != null && wrong.take(2).contains(s.selected) ? null : s.selected);
+    if (s == null || q == null || s.checked || s.checking || s.lifelineBusy) return null;
+    if ((poll ? s.poll : s.fifty) <= 0) return null;
+    if (poll ? s.pollPct != null : s.hidden.isNotEmpty) return null; // already shown for this question
+    state = s.copyWith(lifelineBusy: true, notice: () => null);
+    final cfg = s.config;
+    final r = await _server.lifeline(
+      poll: poll,
+      kind: _kind,
+      lessonId: cfg.lessonId,
+      subjectId: q.subjectId,
+      questionIds: cfg.questionIds,
+      questionId: q.id,
+    );
+    final now = state;
+    if (now == null) return null;
+    if (current?.id != q.id || now.checked || now.finished) {
+      state = now.copyWith(lifelineBusy: false); // moved on while waiting: show nothing for the old question
+      return null;
+    }
+    if (r.status != LifelineStatus.ok) {
+      state = now.copyWith(lifelineBusy: false, notice: () => _lifelineNotice(r.status, poll));
+      return null;
+    }
+    return r;
   }
 
-  /// "Adjourn" skips the question without penalty; it returns later in the quiz.
-  void useAdjourn() {
+  String _lifelineNotice(LifelineStatus st, bool poll) => switch (st) {
+        LifelineStatus.notEnoughVotes => 'Not enough learners have answered this question yet for a poll. Nothing was used.',
+        LifelineStatus.limitReached => 'You have used every ${poll ? 'Poll' : '50-50'} for this quiz.',
+        LifelineStatus.alreadyAnswered => 'This question is already answered.',
+        LifelineStatus.offline => 'You need a connection to use ${poll ? 'Poll' : '50-50'}. Nothing was used.',
+        _ => '${poll ? 'Poll' : '50-50'} is not available for this question. Nothing was used.',
+      };
+
+  Future<void> useFifty() async {
+    final r = await _lifeline(false);
     final s = state;
-    final q = current;
-    if (s == null || q == null || s.adjourn <= 0 || s.checked) return;
-    final ids = [...s.config.questionIds];
-    final id = ids.removeAt(s.index);
-    ids.add(id);
-    final cfg = QuizConfig(
-      kind: s.config.kind,
-      title: s.config.title,
-      chip: s.config.chip,
-      questionIds: ids,
-      lessonId: s.config.lessonId,
-      backRoute: s.config.backRoute,
-      xpPerCorrect: s.config.xpPerCorrect,
-      mixed: s.config.mixed,
-      minutes: s.config.minutes,
-    );
-    state = QuizState(
-      config: cfg,
-      index: s.index,
-      records: s.records,
-      combo: s.combo,
-      fifty: s.fifty,
-      adjourn: s.adjourn - 1,
-      poll: s.poll,
-      revealed: s.revealed,
+    if (r == null || s == null) return;
+    final hide = r.hiddenIndexes.toSet();
+    state = s.copyWith(
+      lifelineBusy: false,
+      hidden: hide,
+      fifty: r.usesLeft.clamp(0, s.fifty - 1),
+      selected: () => s.selected != null && hide.contains(s.selected) ? null : s.selected,
     );
   }
 
-  void usePoll() {
+  Future<void> usePoll() async {
+    final r = await _lifeline(true);
     final s = state;
-    final q = current;
-    if (s == null || q == null || !q.hasAnswer || s.poll <= 0 || s.checked) return;
-    final n = q.options.length;
-    final base = q.chosenPct.clamp(35, 80);
-    final rest = (100 - base) ~/ (n - 1);
-    final pct = [for (var i = 0; i < n; i++) i == q.answer ? base : rest];
-    state = s.copyWith(poll: s.poll - 1, pollPct: () => pct);
+    if (r == null || s == null) return;
+    state = s.copyWith(lifelineBusy: false, poll: r.usesLeft.clamp(0, s.poll - 1), pollPct: () => r.percentages);
   }
 
   /// The backend records the quiz and pays XP, coins and streak. Its totals are then read back (once, even if this
   /// is retried: the backend never pays a session twice).
   Future<void> _finishOnServer(bool serverPays) async {
+    final sid = _server.sessionId;
+    final uid = ref.read(accountIdProvider);
     final result = await _server.complete();
-    if (result != null && serverPays) await ref.read(serverSyncProvider.notifier).afterQuiz();
+    if (!ref.mounted) return;
+    if (result == null && sid != null && _server.hasSession) {
+      // The backend did not confirm (offline, server busy). Keep the session id for this account and retry later,
+      // so the answers already recorded are never left unfinished.
+      final p = ref.read(prefsProvider);
+      final list = AccountStore.pendingQuizzes(p, uid);
+      if (!list.contains(sid)) await AccountStore.setPendingQuizzes(p, uid, [...list, sid]);
+      return;
+    }
+    // Accuracy, answered counts and (when rewards are on) XP, coins and streak are read back from the backend.
+    if (result != null) await ref.read(serverSyncProvider.notifier).afterQuiz();
   }
 
   /// Commits XP/streak/lesson progress. Call once from the result screen.

@@ -11,13 +11,13 @@ import '../../core/motion/motion.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/widgets/buttons.dart';
-import '../../core/widgets/feedback.dart';
 import '../../core/widgets/effects.dart';
 import '../../core/widgets/media.dart';
 import '../../core/widgets/pressable.dart';
 import '../../core/widgets/surfaces.dart';
 import '../../core/widgets/sym.dart';
 import '../../state/app_state.dart';
+import '../../state/server_sync.dart' show serverSyncProvider;
 import '../../state/league_state.dart';
 import '../../state/progress_state.dart';
 import '../../state/quiz_state.dart';
@@ -132,6 +132,13 @@ class _QuizResultState extends ConsumerState<QuizResultScreen> {
                               ],
                             ),
                           ),
+                          if (ref.watch(noDemoDataProvider) && !ref.read(serverSyncProvider.notifier).serverRewards)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text('XP is saved on this device only. The server does not confirm rewards yet.', textAlign: TextAlign.center, style: AppText.caption(color: p.muted, w: FontWeight.w500)),
+                            ),
+                          // Production shows a league card only when the server really ranks the learner.
+                          if (ref.watch(showLeagueProvider)) ...[
                           const SizedBox(height: 10),
                           AppCard(
                             onTap: () => context.go(R.arena),
@@ -157,6 +164,7 @@ class _QuizResultState extends ConsumerState<QuizResultScreen> {
                               ],
                             ),
                           ),
+                          ],
                           if (mistakes.isNotEmpty) ...[
                             const SizedBox(height: 10),
                             AppCard(
@@ -227,8 +235,7 @@ class _QuizResultState extends ConsumerState<QuizResultScreen> {
                         const SizedBox(height: 8),
                         Row(
                           children: [
-                            Expanded(child: AppButton('Share result', kind: BtnKind.outline, height: 48, icon: 'ios_share', onPressed: () => showShareSheet(context, score: '${s.correct}/${s.total}', line: s.config.chip, streak: user.streak, rank: rank))),
-                            const SizedBox(width: 10),
+                            // "Share result" is switched off until the app has real public result links.
                             Expanded(child: AppButton('Challenge', kind: BtnKind.outline, height: 48, iconWidget: const Sym('sports_mma', size: 20),  onPressed: () => context.push(R.battle))),
                           ],
                         ),
@@ -314,100 +321,4 @@ void showStreakMilestone(BuildContext context, int days) {
       );
     },
   );
-}
-
-/// Share card sheet (frontend only: actions show a confirmation).
-void showShareSheet(BuildContext context, {required String score, required String line, required int streak, required int rank}) {
-  showAppSheet<void>(
-    context,
-    builder: (ctx) => Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(children: [
-            Expanded(child: Text('Share your result', style: AppText.h2(color: ctx.p.ink))),
-            RoundIconButton('close', label: 'Close', onTap: () => Navigator.pop(ctx)),
-          ]),
-          const SizedBox(height: 8),
-          Container(
-            decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(22)),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(18),
-                  child: Column(
-                    children: [
-                      Row(children: [
-                        Text.rich(TextSpan(children: [TextSpan(text: 'Nyaya ', style: AppText.heading(15, color: Colors.white)), TextSpan(text: 'Kural', style: AppText.heading(15, color: AppColors.yellow))])),
-                        const Spacer(),
-                        Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(999)), child: Text('Daily quiz', style: AppText.caption(color: Colors.white))),
-                      ]),
-                      const Pic(Img.owlCelebrate, size: 110),
-                      Text(score, style: AppText.heading(52, w: FontWeight.w800, color: AppColors.yellow)),
-                      Text(line, textAlign: TextAlign.center, style: AppText.body(14, w: FontWeight.w600, color: Colors.white.withValues(alpha: 0.9))),
-                      const SizedBox(height: 12),
-                      _SharePill('High Court League · #$rank', const LeagueBadge(LeagueTier.high, size: 22)),
-                      const SizedBox(height: 6),
-                      _SharePill('$streak-day streak', const FlameIcon(size: 20)),
-                    ],
-                  ),
-                ),
-                Container(
-                  width: double.infinity,
-                  color: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  child: Row(children: [
-                    Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('Can you beat me?', style: AppText.heading(15, color: AppColors.ink)),
-                        Text('Play free on Nyaya Kural', style: AppText.caption(color: const Color(0xFF625E80), w: FontWeight.w500)),
-                      ]),
-                    ),
-                    const GloveBadge(size: 36),
-                  ]),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              for (final (icon, label) in const [('chat', 'WhatsApp'), ('photo_camera', 'Instagram'), ('link', 'Copy link'), ('download', 'Save image')])
-                Pressable(
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    if (label == 'Copy link') Clipboard.setData(const ClipboardData(text: 'https://nyayakural.app/r/demo'));
-                    showToast(context, label == 'Copy link' ? 'Link copied' : (label == 'Save image' ? 'Image saved (demo)' : 'Opening $label (demo)'), icon: icon);
-                  },
-                  child: SizedBox(
-                    width: 74,
-                    child: Column(children: [
-                      Container(width: 52, height: 52, decoration: BoxDecoration(shape: BoxShape.circle, color: ctx.p.surface, border: Border.all(color: ctx.p.border)), child: Sym(icon, size: 24, color: ctx.p.primary)),
-                      const SizedBox(height: 6),
-                      Text(label, style: AppText.caption(color: ctx.p.ink, w: FontWeight.w500)),
-                    ]),
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _SharePill extends StatelessWidget {
-  const _SharePill(this.text, this.icon);
-  final String text;
-  final Widget icon;
-  @override
-  Widget build(BuildContext context) => Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(10)),
-        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [icon, const SizedBox(width: 8), Text(text, style: AppText.caption(color: Colors.white))]),
-      );
 }

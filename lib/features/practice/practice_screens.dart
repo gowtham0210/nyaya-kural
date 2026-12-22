@@ -40,7 +40,7 @@ class PracticeScreen extends ConsumerWidget {
         final rb = b.examRelevance.contains(s.goalId) ? 0 : 1;
         return ra != rb ? ra.compareTo(rb) : b.mastery.compareTo(a.mastery);
       });
-    final mock = c.exams.first;
+    final mock = c.exams.isEmpty ? null : c.exams.first;
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -57,6 +57,7 @@ class PracticeScreen extends ConsumerWidget {
                 child: Row(children: [Sym('search', size: 22, color: p.iconMuted), const SizedBox(width: 10), Expanded(child: Text(context.t('Search sections, cases or topics'), maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.body(15, color: p.iconMuted)))]),
               ),
             ),
+            if (mock != null) ...[
             const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.all(16),
@@ -89,6 +90,7 @@ class PracticeScreen extends ConsumerWidget {
                 ],
               ),
             ),
+            ],
             const SizedBox(height: 22),
             SectionHeader(context.t('Study tools')),
             const SizedBox(height: 8),

@@ -57,6 +57,16 @@ abstract final class ExamScoring {
       percentile: percentile,
       sectionScores: sections,
       questionIds: [for (final x in review) x['questionId'] as String],
+      reviewItems: {
+        for (final x in review)
+          if (x['correctIndex'] is num)
+            x['questionId'] as String: ReviewItem(
+              correctIndex: (x['correctIndex'] as num).toInt(),
+              explanation: x['explanation'] as String? ?? '',
+              refs: [for (final r in (x['refs'] as List? ?? const [])) '$r'],
+              correct: x['correct'] as bool?,
+            )
+      },
     );
   }
 
@@ -129,6 +139,8 @@ class ExamState {
     required this.remaining,
     this.attemptId,
     this.timedOut = false,
+    this.grading = false,
+    this.gradeFailed = false,
   });
 
   final MockExam exam;
@@ -142,6 +154,11 @@ class ExamState {
   /// Set once submitted.
   final String? attemptId;
   final bool timedOut;
+
+  /// Server-marked exams (production): the answers have been handed in and the backend is marking them. [gradeFailed]
+  /// means it could not be reached; the learner can try again. No score exists on this device in the meantime.
+  final bool grading;
+  final bool gradeFailed;
 
   String get currentId => order[index];
   int get total => order.length;
@@ -168,6 +185,8 @@ class ExamState {
     int? remaining,
     String? attemptId,
     bool? timedOut,
+    bool? grading,
+    bool? gradeFailed,
   }) =>
       ExamState(
         exam: exam,
@@ -179,6 +198,8 @@ class ExamState {
         remaining: remaining ?? this.remaining,
         attemptId: attemptId ?? this.attemptId,
         timedOut: timedOut ?? this.timedOut,
+        grading: grading ?? this.grading,
+        gradeFailed: gradeFailed ?? this.gradeFailed,
       );
 }
 
@@ -188,6 +209,9 @@ class ExamController extends Notifier<ExamState?> {
 
   /// Tests.
   void useServer(ExamServer s) => _server = s;
+
+  /// Why the backend could not mark the last submission (shown next to "Try again").
+  String? get gradeFailure => _server.lastFailure;
 
   @override
   ExamState? build() {
@@ -253,6 +277,16 @@ class ExamController extends Notifier<ExamState?> {
     final s = state;
     if (s == null || s.submitted) return s?.attemptId;
     _timer?.cancel();
+    final content = ref.read(contentProvider);
+    // An exam with any question whose answer this device does not hold (every production exam) is marked by the backend
+    // only: no local score is made, and nothing is shown as a result until the backend has graded it.
+    final serverMarked = ref.read(noDemoDataProvider) || s.exam.questionIds.any((q) => !(content.question(q)?.hasAnswer ?? false));
+    if (serverMarked) {
+      final pendingId = _server.attemptId ?? 'pending-${DateTime.now().millisecondsSinceEpoch}';
+      state = s.copyWith(attemptId: pendingId, grading: true, gradeFailed: false);
+      unawaited(_gradeOnServer());
+      return pendingId;
+    }
     final id = _server.attemptId ?? 'att-${DateTime.now().millisecondsSinceEpoch}';
     final attempt = ExamScoring.score(
       exam: s.exam,
@@ -282,7 +316,42 @@ class ExamController extends Notifier<ExamState?> {
     final r = await _server.submit(answers, marked);
     if (r == null || !ref.mounted) return;
     ref.read(attemptsProvider.notifier).replace(ExamScoring.fromServer(r, exam: exam));
-    if (serverPays) await ref.read(serverSyncProvider.notifier).afterQuiz();
+    await ref.read(serverSyncProvider.notifier).afterQuiz();
+  }
+
+  /// Hands the answers to the backend and shows its result. Safe to repeat (the backend marks an attempt once).
+  Future<void> _gradeOnServer() async {
+    var s = state;
+    if (s == null) return;
+    if (_server.attemptId == null) await _server.start(s.exam.id); // the first start never got through: try once more
+    final r = await _server.submit(s.answers, s.marked);
+    if (!ref.mounted) return;
+    s = state;
+    if (s == null) return;
+    if (r == null) {
+      state = s.copyWith(grading: false, gradeFailed: true);
+      return;
+    }
+    final attempt = ExamScoring.fromServer(r, exam: s.exam);
+    ref.read(attemptsProvider.notifier).add(attempt);
+    final serverPays = ref.read(serverSyncProvider.notifier).serverRewards;
+    ref.read(progressProvider.notifier).finishQuiz(
+          correct: attempt.correct,
+          total: attempt.correct + attempt.wrong + attempt.skipped,
+          xp: attempt.correct * 5,
+          minutes: (attempt.secondsUsed / 60).ceil(),
+          applyTotals: !serverPays,
+        );
+    state = s.copyWith(attemptId: attempt.id, grading: false, gradeFailed: false);
+    await ref.read(serverSyncProvider.notifier).afterQuiz();
+  }
+
+  /// Try again after the backend could not be reached.
+  void retryGrading() {
+    final s = state;
+    if (s == null || !s.gradeFailed) return;
+    state = s.copyWith(grading: true, gradeFailed: false);
+    unawaited(_gradeOnServer());
   }
 
   void clear() {

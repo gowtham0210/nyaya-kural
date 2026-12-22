@@ -514,7 +514,21 @@ class _ResultState extends ConsumerState<MockResultScreen> {
   Widget build(BuildContext context) {
     final p = context.p;
     ref.watch(attemptsProvider);
-    final a = ref.read(attemptsProvider.notifier).byId(widget.id);
+    final exam = ref.watch(examProvider);
+    final a = ref.read(attemptsProvider.notifier).byId(widget.id) ?? (exam?.attemptId == null ? null : ref.read(attemptsProvider.notifier).byId(exam!.attemptId!));
+    if (a == null && exam != null && exam.grading) {
+      return const Scaffold(body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [CircularProgressIndicator(), SizedBox(height: 16), Text('Marking your answers…')])));
+    }
+    if (a == null && exam != null && exam.gradeFailed) {
+      return Scaffold(
+        body: EmptyState(
+          title: 'Could not get your result',
+          message: _gradeFailureText(ref.read(examProvider.notifier).gradeFailure),
+          action: 'Try again',
+          onAction: () => ref.read(examProvider.notifier).retryGrading(),
+        ),
+      );
+    }
     if (a == null) return Scaffold(body: EmptyState(title: 'Result not found', action: 'Mock exams', onAction: () => context.popOrGo(R.mock)));
     final ratio = a.maxScore == 0 ? 0.0 : (a.score / a.maxScore).clamp(0.0, 1.0);
     final good = a.percentile >= 70;
@@ -602,6 +616,8 @@ class _ReviewState extends ConsumerState<MockReviewScreen> {
     String statusOf(String id) {
       final x = a.answers[id];
       if (x == null) return 'skipped';
+      final r = a.reviewItems[id];
+      if (r != null) return x == r.correctIndex ? 'correct' : 'wrong'; // the backend's key, revealed after submitting
       return x == c.question(id)?.answer ? 'correct' : 'wrong';
     }
     final ids = [for (final id in a.questionIds) if (filter == 'all' || statusOf(id) == filter || (filter == 'marked' && a.marked.contains(id))) id];
@@ -620,6 +636,10 @@ class _ReviewState extends ConsumerState<MockReviewScreen> {
             final st = statusOf(id);
             final n = a.questionIds.indexOf(id) + 1;
             final mine = a.answers[id];
+            final key = a.reviewItems[id];
+            final correctIndex = key?.correctIndex ?? q.answer;
+            final explanation = key?.explanation ?? q.explanation;
+            final refs = key?.refs ?? q.refs;
             final col = st == 'correct' ? AppColors.mint : (st == 'wrong' ? AppColors.wrong : p.iconMuted);
             return Padding(
               padding: const EdgeInsets.only(bottom: 12),
@@ -642,7 +662,7 @@ class _ReviewState extends ConsumerState<MockReviewScreen> {
                     child: OptionTile(
                       letter: String.fromCharCode(65 + i),
                       text: o,
-                      state: i == q.answer ? OptionState.correct : (i == mine ? OptionState.wrong : OptionState.dim),
+                      state: i == correctIndex ? OptionState.correct : (i == mine ? OptionState.wrong : OptionState.dim),
                       trailing: i == mine ? 'Your answer' : null,
                     ),
                   ),
@@ -650,7 +670,7 @@ class _ReviewState extends ConsumerState<MockReviewScreen> {
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(color: AppColors.amberWash, borderRadius: BorderRadius.circular(12)),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(q.explanation, style: AppText.body(14, color: AppColors.ink, height: 1.5)), if (q.refs.isNotEmpty) ...[const SizedBox(height: 8), RefChips(q.refs, onTap: (r) => openReference(context, ref, r))]]),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(explanation, style: AppText.body(14, color: AppColors.ink, height: 1.5)), if (refs.isNotEmpty) ...[const SizedBox(height: 8), RefChips(refs, onTap: (r) => openReference(context, ref, r))]]),
                   ),
                 ]),
               ),
@@ -714,4 +734,14 @@ class _HistoryState extends ConsumerState<MockHistoryScreen> {
       ]),
     );
   }
+}
+
+/// What to tell the learner when the backend could not mark an exam. The answers are always kept on the device.
+String _gradeFailureText(String? failure) {
+  const kept = 'Your answers are kept. ';
+  if (failure == null || failure.contains('offline')) return '${kept}Check your connection and try again.';
+  if (failure.contains('timeout')) return '${kept}The server is slow to mark it. Tap Try again; it will not be marked twice.';
+  if (failure.contains('PRO_REQUIRED')) return '${kept}This exam needs a Pro plan.';
+  if (failure.contains('401') || failure.contains('UNAUTHORIZED')) return '${kept}Please sign in again, then try again.';
+  return '${kept}The server could not mark it right now ($failure). Try again in a moment.';
 }

@@ -43,7 +43,7 @@ class _DiscoverState extends ConsumerState<DiscoverScreen> {
     final lang = ref.watch(settingsProvider.select((s) => s.lang));
     final p = context.p;
     final j = c.judgmentOfTheDay;
-    final maxim = c.maxims[DateTime.now().day % c.maxims.length];
+    final maxim = c.maxims.isEmpty ? null : c.maxims[DateTime.now().day % c.maxims.length];
     final feed = [
       for (final f in c.feed)
         if (filter == 'all' ||
@@ -73,7 +73,7 @@ class _DiscoverState extends ConsumerState<DiscoverScreen> {
             if (showJudgments && j != null) ...[
               JudgmentOfDayCard(dark: true, judgment: j, onRead: () => context.push(R.judgment(j.id)), onQuiz: () => launchQuiz(context, ref, QuizPlans.judgment(j))),
               const SizedBox(height: 14),
-              AppCard(
+              if (maxim != null) AppCard(
                 padding: const EdgeInsets.all(14),
                 child: Row(children: [
                   const ClipOval(child: Pic(Img.owlPoint, size: 56)),
@@ -221,7 +221,7 @@ class _JudgmentState extends ConsumerState<JudgmentScreen> {
     final j = c.judgment(widget.id);
     if (j == null) return Scaffold(body: EmptyState(title: 'Judgment not found', action: 'Back', onAction: () => context.pop()));
     final next = c.judgments[(c.judgments.indexOf(j) + 1) % c.judgments.length];
-    Widget block(String icon, String label, String text, {Color? bg, Color? fg}) => Container(
+    Widget block(String icon, String label, String text, {Color? bg, Color? fg, Color? body}) => Container(
           width: double.infinity,
           margin: const EdgeInsets.only(bottom: 12),
           padding: const EdgeInsets.all(16),
@@ -229,7 +229,7 @@ class _JudgmentState extends ConsumerState<JudgmentScreen> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [Sym(icon, size: 18, color: fg ?? p.primary), const SizedBox(width: 6), Text(label, style: AppText.caption(color: fg ?? p.muted).copyWith(letterSpacing: 0.9))]),
             const SizedBox(height: 8),
-            Text(text, style: AppText.bodyText(color: bg == null ? p.ink : AppColors.ink)),
+            Text(text, style: AppText.bodyText(color: body ?? (bg == null ? p.ink : AppColors.ink))),
           ]),
         );
     return Scaffold(
@@ -262,7 +262,7 @@ class _JudgmentState extends ConsumerState<JudgmentScreen> {
                   const SizedBox(height: 18),
                   block('description', 'FACTS', j.facts),
                   block('help', 'ISSUE', j.issue),
-                  block('check_circle', 'HELD', j.held, bg: p.dark ? const Color(0xFF14382C) : AppColors.mintWash, fg: AppColors.mintTextDark),
+                  block('check_circle', 'HELD', j.held, bg: p.dark ? const Color(0xFF14382C) : AppColors.mintWash, fg: p.dark ? const Color(0xFFC9F5E3) : AppColors.mintTextDark, body: p.dark ? const Color(0xFFE8FBF2) : null),
                   block('lightbulb', 'WHY IT MATTERS', j.whyItMatters, bg: AppColors.amberWash, fg: AppColors.ink),
                   const SizedBox(height: 4),
                   Row(children: [
@@ -395,10 +395,7 @@ class _ArticleState extends ConsumerState<ArticleScreen> {
       titleWidget: const SizedBox.shrink(),
       actions: [
         BookmarkButton('feed:${f.id}'),
-        RoundIconButton('ios_share', label: 'Share', onTap: () {
-          Clipboard.setData(ClipboardData(text: 'https://nyayakural.app/a/${f.id}'));
-          showToast(context, 'Link copied', icon: 'link');
-        }),
+        // Sharing is switched off until the app has real public article links.
       ],
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

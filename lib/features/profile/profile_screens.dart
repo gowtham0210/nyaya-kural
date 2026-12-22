@@ -144,7 +144,7 @@ class ProfileScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 18),
             GroupCard(children: [
-              ListRow(icon: 'collections_bookmark', title: 'Case card collection', trailingText: '${c.caseCards.where((x) => x.collected).length}/${c.caseCards.length}', onTap: () => context.push(R.collection)),
+              if (c.caseCards.isNotEmpty) ListRow(icon: 'collections_bookmark', title: 'Case card collection', trailingText: '${c.caseCards.where((x) => x.collected).length}/${c.caseCards.length}', onTap: () => context.push(R.collection)),
               ListRow(icon: 'bookmarks', title: context.t('Saved'), trailingText: '${lib.saved.length}', onTap: () => context.push(R.saved)),
               ListRow(icon: 'history', title: 'Mock exam history', trailingText: '${attempts.length}', onTap: () => context.push(R.mockHistory)),
               ListRow(icon: 'error', title: 'Mistake notebook', trailingText: '${ref.watch(progressProvider).toReview} to review', onTap: () => context.push(R.mistakes)),
@@ -451,7 +451,7 @@ class SettingsScreen extends ConsumerWidget {
         ]),
         group('Account', [
           ListRow(icon: 'logout', title: 'Sign out', chevron: false, onTap: () async {
-            final ok = await confirmDialog(context, title: 'Sign out?', message: 'Your progress stays on this device.', confirm: 'Sign out');
+            final ok = await confirmDialog(context, title: 'Sign out?', message: 'Your progress is saved to your account. Sign in again to pick up where you left off.', confirm: 'Sign out');
             if (ok && context.mounted) {
               unawaited(BackendAuth.instance.signOut()); // ends the session on the server too
               n.update((x) => x.copyWith(signedIn: false));
