@@ -83,19 +83,24 @@ and this was reverted in phase 6.)
 flutter run -d chrome --web-port=5174
 ```
 
-The app talks to the backend at `API_BASE_URL`, a build-time `--dart-define`. The default is
-`http://localhost:5000/api/v1` (`lib/data/remote/api_config.dart`), so the command above needs no extra flag when the
-backend runs on port 5000 of the same machine. To point somewhere else:
+The app talks to the backend at `API_BASE_URL`, a build-time `--dart-define` (`lib/data/remote/api_config.dart`).
+Debug builds default to `http://localhost:5000/api/v1`, so the command above needs no extra flag when the backend runs
+on port 5000 of the same machine. **Release builds default to production** (`https://nyayaapi.deepwebstudio.dev/api/v1`)
+and refuse to start with any address that is not a public `https://` one. To point somewhere else:
 
 ```
 flutter run -d chrome --web-port=5174 --dart-define=API_BASE_URL=https://api.example.com/api/v1
 ```
 
-Release build (the flag is needed on this machine, see `docs/APP_README.md`):
+Production builds (`--no-tree-shake-icons` is needed on this machine, see `docs/APP_README.md`):
 
 ```
-flutter build web --release --no-tree-shake-icons
+flutter build web --release --no-tree-shake-icons --dart-define=API_BASE_URL=https://nyayaapi.deepwebstudio.dev/api/v1
+flutter build apk --release --no-tree-shake-icons --dart-define=API_BASE_URL=https://nyayaapi.deepwebstudio.dev/api/v1
 ```
+
+The Android release manifest declares `INTERNET` (it was only in the debug/profile manifests before). Release APKs are
+still signed with the debug key; add a real signing config before publishing.
 
 Notes for web:
 
@@ -127,3 +132,39 @@ request. After both changes the full suite passed in 3 consecutive runs (154 tes
 ## TODO
 
 Live verification against the running backend (needs approval before any test account is created), and anything left undone.
+
+## Production mode (no demo data) - 17 Dec 2026
+
+`AppEnv.noDemoData` (`lib/core/app_env.dart`) is **always true in a release build**. In debug it is off unless you run
+`flutter run --dart-define=NO_DEMO_DATA=true`. It is a compile-time constant, so a release build does not contain the
+sample content at all (checked in the web bundle: no sample league names, no sample question text).
+
+Content comes only from the deployed backend (`BackendContentSource`, `lib/data/repositories/backend_content_source.dart`),
+all public GETs that already exist:
+
+| Content | Endpoint |
+|---|---|
+| Goals, subjects | `/goals`, `/subjects` |
+| Chapters and lessons | `/chapters`, `/chapters/:id` |
+| Maxims, case stories | `/maxims`, `/case-stories` |
+| Rights packs (with items) | `/rights-packs`, `/rights-packs/:id` |
+| Achievements catalogue | `/achievements` |
+| Questions (no answers), flashcards, tips, old/new law, bare acts, judgments, feed, mock exams, daily quizzes | `/cms/content` (the published document) |
+
+Loading is all-or-nothing. A good load is kept on the device as the backend's copy and used when offline. With no
+copy and no network the app shows "Could not load" with Try again (never sample content). The fetch waits 15 s.
+An empty catalogue (no chapters/subjects) is reported as "not published yet". The published document's `user`, `league`
+and `opponents` sections are sample data and are ignored. The document was snapshotted before this work
+(`published_cms_content_v26_snapshot.json` in the phase backup); it was not modified.
+
+What production hides: sample learner profile (a blank "Learner" until the account's own profile loads), league tables
+and league cards (until the server ranks learners), practice battles against sample opponents, seeded exam attempts,
+notifications, case cards, CLAT/AIBE practice sets (no backend source), share buttons (no real public links yet).
+
+Assessment: no answer key is in the app or the public API. Quizzes are scored by the backend (`/quiz-sessions`). Mock
+exams are marked by the backend only (`/exam-attempts/:id/submit`); the device makes no score. If the backend cannot be
+reached the exam shows "Could not get your result" with Try again and keeps the answers. The answer key and
+explanations appear only in the backend's result after submitting and are shown in the review screen.
+
+Rewards: while the server has rewards off, XP and coins are this device's own totals. The quiz result says so in
+production ("XP is saved on this device only. The server does not confirm rewards yet.").

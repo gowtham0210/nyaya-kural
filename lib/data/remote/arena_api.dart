@@ -22,8 +22,9 @@ class ArenaApi {
   Map<String, dynamic>? _map(dynamic d) => d is Map ? d.cast<String, dynamic>() : null;
 
   // ---- battles
-  Future<List<Map<String, dynamic>>?> openBattles(String topic) async {
-    final d = await _call('GET', '/battles?topic=$topic&limit=10');
+  /// Public battles somebody has opened and is waiting in. [topic] null lists every topic.
+  Future<List<Map<String, dynamic>>?> openBattles(String? topic) async {
+    final d = await _call('GET', topic == null ? '/battles?limit=20' : '/battles?topic=$topic&limit=10');
     return d is List ? [for (final x in d) (x as Map).cast<String, dynamic>()] : null;
   }
 

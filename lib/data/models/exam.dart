@@ -53,6 +53,17 @@ class MockExam {
   double get maxMarks => questionCount * correctMarks;
 }
 
+/// What the backend revealed about one question after the attempt was submitted (never before).
+class ReviewItem {
+  const ReviewItem({required this.correctIndex, required this.explanation, this.refs = const [], this.correct});
+  final int correctIndex;
+  final String explanation;
+  final List<String> refs;
+
+  /// null when the question was skipped.
+  final bool? correct;
+}
+
 /// A finished (or in-progress) attempt of a mock exam.
 class MockAttempt {
   const MockAttempt({
@@ -73,6 +84,7 @@ class MockAttempt {
     required this.percentile,
     required this.sectionScores,
     required this.questionIds,
+    this.reviewItems = const {},
   });
 
   final String id;
@@ -94,6 +106,10 @@ class MockAttempt {
   final double percentile;
   final Map<String, SectionScore> sectionScores;
   final List<String> questionIds;
+
+  /// The backend's answer key and explanations for this attempt, by question id. Empty for an attempt marked on this
+  /// device (sample content only).
+  final Map<String, ReviewItem> reviewItems;
 
   double get accuracy => correct + wrong == 0 ? 0 : correct / (correct + wrong);
 }

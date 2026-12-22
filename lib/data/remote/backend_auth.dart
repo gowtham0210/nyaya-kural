@@ -22,6 +22,7 @@ class _Resp {
   final int status;
   final Map<String, dynamic> body;
   dynamic get data => body['data'];
+  Map<String, dynamic> get meta => body['meta'] is Map ? (body['meta'] as Map).cast<String, dynamic>() : const {};
   String get code => ((body['error'] as Map?)?['code'] ?? '').toString();
   String get message => ((body['error'] as Map?)?['message'] ?? '').toString();
   bool get ok => status >= 200 && status < 300;
@@ -91,19 +92,21 @@ class BackendAuth {
 
   // ------------------------------------------------------------------ calls
 
-  Future<_Resp> _send(String method, String path, {Object? body, String? bearer}) async {
+  Future<_Resp> _send(String method, String path, {Object? body, String? bearer, Duration timeout = const Duration(seconds: 12)}) async {
     try {
       final req = http.Request(method, Uri.parse('$_base$path'))
         ..headers['Content-Type'] = 'application/json'
         ..headers['Accept'] = 'application/json';
       if (bearer != null) req.headers['Authorization'] = 'Bearer $bearer';
       if (body != null) req.body = jsonEncode(body);
-      final r = await http.Response.fromStream(await _http.send(req).timeout(const Duration(seconds: 12)));
+      final r = await http.Response.fromStream(await _http.send(req).timeout(timeout));
       Map<String, dynamic> j = const {};
       try {
         j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
       } catch (_) {}
       return _Resp(r.statusCode, j);
+    } on TimeoutException {
+      return const _Resp(0, {'error': {'code': 'TIMEOUT', 'message': 'The server took too long to answer. Try again.'}});
     } catch (_) {
       return const _Resp(0, {'error': {'code': 'NETWORK', 'message': 'Cannot reach the server. Check your connection and try again.'}});
     }
@@ -244,20 +247,29 @@ class BackendAuth {
   }
 
   /// A request with the signed-in user's token. If the server says the token expired, refreshes once and retries.
-  Future<_Resp> _authed(String method, String path, {Object? body}) async {
+  Future<_Resp> _authed(String method, String path, {Object? body, Duration timeout = const Duration(seconds: 12)}) async {
     var t = await token();
     if (t == null) return const _Resp(401, {'error': {'code': 'NO_SESSION', 'message': 'Please sign in.'}});
-    var r = await _send(method, path, body: body, bearer: t);
+    var r = await _send(method, path, body: body, bearer: t, timeout: timeout);
     if (r.status == 401 && (r.code == 'TOKEN_EXPIRED' || r.code == 'INVALID_TOKEN')) {
       t = await token(forceRefresh: true);
-      if (t != null) r = await _send(method, path, body: body, bearer: t);
+      if (t != null) r = await _send(method, path, body: body, bearer: t, timeout: timeout);
     }
     return r;
   }
 
+  /// A public (no sign-in, no token) GET, for content every learner may read. Never throws: a lost connection is status 0.
+  /// [meta] is the paging block of the reply.
+  Future<({int status, String code, String message, dynamic data, Map<String, dynamic> meta})> publicGet(String path, {Duration timeout = const Duration(seconds: 12)}) async {
+    final r = await _send('GET', path, timeout: timeout);
+    return (status: r.status, code: r.code, message: r.message, data: r.data, meta: r.meta);
+  }
+
   /// For services that only need the outcome of an authenticated call.
-  Future<({int status, String code, dynamic data})> call(String method, String path, {Object? body}) async {
-    final r = await _authed(method, path, body: body);
+  ///
+  /// [timeout] is longer for requests where the server does real work (marking an exam, finishing a quiz).
+  Future<({int status, String code, dynamic data})> call(String method, String path, {Object? body, Duration timeout = const Duration(seconds: 12)}) async {
+    final r = await _authed(method, path, body: body, timeout: timeout);
     return (status: r.status, code: r.code, data: r.data);
   }
 }

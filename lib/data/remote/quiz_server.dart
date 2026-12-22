@@ -10,6 +10,23 @@ class ServerFeedback {
   final String? memoryTrick;
 }
 
+/// How a lifeline request ended. Only [ok] spends a use; every other outcome leaves the lifeline untouched.
+enum LifelineStatus { ok, notEnoughVotes, limitReached, alreadyAnswered, unavailable, offline }
+
+class LifelineResult {
+  const LifelineResult(this.status, {this.hiddenIndexes = const [], this.percentages = const [], this.usesLeft = 0, this.sampleSize = 0, this.minVotes = 0});
+  final LifelineStatus status;
+
+  /// 50-50: the two wrong options to hide.
+  final List<int> hiddenIndexes;
+
+  /// Poll: real audience percentages, one per option (adding to 100).
+  final List<int> percentages;
+  final int usesLeft;
+  final int sampleSize;
+  final int minVotes;
+}
+
 /// One quiz played against the backend's quiz-session API.
 ///
 /// The backend decides whether an answer is right and only then reveals the correct option and the explanation, so a
@@ -31,6 +48,15 @@ class QuizServer {
   final Set<String> _answered = {};
 
   bool get hasSession => _sessionId != null;
+  String? get sessionId => _sessionId;
+
+  /// Completes a session by id (a quiz finished earlier whose completion did not reach the backend). The backend
+  /// completes a session once and hands back the stored result if asked again, so this is safe to repeat.
+  /// Returns the HTTP status: 200 done, 0 or 5xx try again later, anything else will never succeed.
+  Future<int> completeById(String sid) async {
+    final r = await _auth.call('POST', '/quiz-sessions/$sid/complete', timeout: const Duration(seconds: 45));
+    return r.status;
+  }
 
   Future<T> _serial<T>(Future<T> Function() job) {
     final next = _chain.then((_) => job());
@@ -90,11 +116,43 @@ class QuizServer {
         );
       });
 
+  /// 50-50 ([poll] false) or Poll ([poll] true) for [questionId]. The backend picks the hidden options and counts the
+  /// real votes, so no answer is needed here. A session is started first when none exists. Never throws.
+  Future<LifelineResult> lifeline({
+    required bool poll,
+    required String kind,
+    required String? lessonId,
+    required String subjectId,
+    required List<String> questionIds,
+    required String questionId,
+  }) =>
+      _serial(() async {
+        final sid = await _start(_native(kind, lessonId, subjectId, questionIds), {'kind': 'subject', 'subjectId': subjectId, 'questionIds': questionIds.take(20).toList()});
+        if (sid == null) return const LifelineResult(LifelineStatus.offline);
+        final r = await _auth.call('POST', '/quiz-sessions/$sid/lifelines/${poll ? 'poll' : 'fifty-fifty'}', body: {'questionId': questionId});
+        List<int> ints(Object? v) => [for (final x in (v as List? ?? const [])) (x as num).toInt()];
+        if (r.status == 200 && r.data is Map) {
+          final d = r.data as Map;
+          return LifelineResult(LifelineStatus.ok,
+              hiddenIndexes: ints(d['hiddenIndexes']), percentages: ints(d['percentages']), usesLeft: (d['usesLeft'] as num?)?.toInt() ?? 0, sampleSize: (d['sampleSize'] as num?)?.toInt() ?? 0);
+        }
+        if (r.status == 0 || r.status >= 500) return const LifelineResult(LifelineStatus.offline);
+        switch (r.code) {
+          case 'NOT_ENOUGH_VOTES':
+            return const LifelineResult(LifelineStatus.notEnoughVotes);
+          case 'LIFELINE_LIMIT_REACHED':
+            return const LifelineResult(LifelineStatus.limitReached);
+          case 'ALREADY_ANSWERED':
+            return const LifelineResult(LifelineStatus.alreadyAnswered);
+        }
+        return const LifelineResult(LifelineStatus.unavailable);
+      });
+
   /// Finishes the session so the backend records XP, coins and streak. Returns the backend's result map, or null.
   Future<Map<String, dynamic>?> complete() => _serial(() async {
         final sid = _sessionId;
         if (sid == null || _answered.isEmpty) return null;
-        final r = await _auth.call('POST', '/quiz-sessions/$sid/complete');
+        final r = await _auth.call('POST', '/quiz-sessions/$sid/complete', timeout: const Duration(seconds: 45));
         return r.status == 200 && r.data is Map ? (r.data as Map).cast<String, dynamic>() : null;
       });
 }

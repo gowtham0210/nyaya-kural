@@ -24,7 +24,7 @@ class CmsContentSource implements ContentSource {
   @override
   Future<AppContent> load() async {
     final content = await base.load();
-    final fetched = await remote.fetch(timeout: const Duration(seconds: 2));
+    final fetched = await remote.fetch(timeout: const Duration(seconds: 15));
     var json = fetched.data;
     if (json != null) {
       await prefs.setString(_cacheKey, jsonEncode(json));

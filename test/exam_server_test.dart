@@ -41,7 +41,7 @@ void main() {
       if (offline) throw http.ClientException('offline');
       final path = req.url.path.replaceFirst('/api/v1', '');
       if (path == '/auth/guest') return ok({'user': {'id': 'u1', 'role': 'learner', 'isAnonymous': true}, 'accessToken': 'a', 'refreshToken': 'r', 'expiresIn': 900}, 201);
-      if (path.endsWith('/attempts') && req.method == 'POST') return startStatus == 201 ? ok({'attempt': {'id': 'srv-att-1'}, 'resumed': false}, 201) : err(startStatus, 'PRO_REQUIRED');
+      if (path.endsWith('/attempts') && req.method == 'POST') return startStatus == 201 ? ok({'id': 'srv-att-1', 'status': 'in_progress'}, 201) : err(startStatus, 'PRO_REQUIRED');
       if (path.endsWith('/submit')) return submitStatus == 200 ? ok(result('srv-att-1')) : err(submitStatus, 'X');
       if (path == '/exam-attempts/srv-att-1/answers') return ok({});
       if (path.contains('/answers/')) return ok({});

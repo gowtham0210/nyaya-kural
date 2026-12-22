@@ -87,11 +87,11 @@ void main() {
     final lib = c.read(libraryProvider);
     expect(lib.saved, {'q:srv-1', 'law:x'});
     expect(lib.read, {'judg:j1'});
-    expect(c.read(prefsProvider).getStringList('library_saved_v1'), containsAll(['q:srv-1', 'law:x']));
+    expect(c.read(prefsProvider).getStringList('library_saved_v1@u-1'), containsAll(['q:srv-1', 'law:x']));
   });
 
   test('first sync keeps items the learner really saved on this device and sends them up', () async {
-    final c = await boot(prefs: {'library_saved_v1': ['q:mine'], 'library_read_v1': <String>[]});
+    final c = await boot(prefs: {'library_saved_v1@u-1': ['q:mine'], 'library_read_v1@u-1': <String>[]});
     addTearDown(c.dispose);
     await c.read(serverSyncProvider.notifier).pull();
     await Future<void>.delayed(const Duration(milliseconds: 20));
@@ -100,14 +100,14 @@ void main() {
   });
 
   test('a later sync does not resurrect an item removed elsewhere', () async {
-    final c = await boot(prefs: {'synced_user_id_v1': 'u-1', 'library_saved_v1': ['q:old'], 'library_read_v1': <String>[]});
+    final c = await boot(prefs: {'synced_user_id_v1': 'u-1', 'library_saved_v1@u-1': ['q:old'], 'library_read_v1@u-1': <String>[]});
     addTearDown(c.dispose);
     await c.read(serverSyncProvider.notifier).pull();
     expect(c.read(libraryProvider).saved, {'q:srv-1', 'law:x'});
   });
 
   test('signing in as a different account drops the previous account\'s local library', () async {
-    final c = await boot(prefs: {'synced_user_id_v1': 'someone-else', 'library_saved_v1': ['q:theirs'], 'library_read_v1': ['q:theirs']});
+    final c = await boot(prefs: {'synced_user_id_v1': 'someone-else', 'library_saved_v1@someone-else': ['q:theirs'], 'library_read_v1@someone-else': ['q:theirs']});
     addTearDown(c.dispose);
     await c.read(serverSyncProvider.notifier).pull();
     expect(c.read(libraryProvider).saved.contains('q:theirs'), isFalse);
@@ -146,7 +146,7 @@ void main() {
   });
 
   test('offline: nothing is lost and nothing throws', () async {
-    final c = await boot(prefs: {'library_saved_v1': ['q:mine'], 'library_read_v1': <String>[]});
+    final c = await boot(prefs: {'library_saved_v1@u-1': ['q:mine'], 'library_read_v1@u-1': <String>[]});
     addTearDown(c.dispose);
     offline = true;
     final before = c.read(userProvider).lifetimeXp;

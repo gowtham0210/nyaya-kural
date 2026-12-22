@@ -9,6 +9,8 @@ import '../data/remote/exam_server.dart';
 import '../data/remote/learner_api.dart';
 import '../data/models/exam.dart';
 import 'achievement_state.dart';
+import 'account.dart';
+import '../data/remote/quiz_server.dart';
 import 'app_state.dart';
 import 'arena_server_state.dart';
 import 'exam_state.dart';
@@ -59,12 +61,13 @@ class ServerSync extends Notifier<int> {
     // First sync on this install: items the learner really saved here (the key exists only after a tap) are kept and
     // sent up. Without it the list is just the app's demo entries, which are not theirs. After that the server wins,
     // so an item removed on another device is not brought back.
-    final hadOwnLocal = previous == null && prefs.containsKey('library_saved_v1');
+    // Saved items are kept per account, so only this account's own key counts.
+    final hadOwnLocal = previous == null && prefs.containsKey(scopedKey('library_saved_v1', uid));
     if (newAccount) {
-      await ref.read(libraryProvider.notifier).clearLocal();
       ref.read(serverLeagueProvider.notifier).set(null);
       ref.read(serverAchievementsProvider.notifier).set(null);
     }
+    await _retryPendingQuizzes(uid);
 
     final me = await _api.me();
     if (me == null) return; // offline: keep what is on the device
@@ -173,6 +176,21 @@ class ServerSync extends Notifier<int> {
 
   void pushSettings(Map<String, Object?> body) {
     if (_hasSession) unawaited(_api.patchSettings(body));
+  }
+
+  /// Quiz sessions whose completion did not reach the backend earlier are finished now. Sessions the backend will
+  /// never accept (gone, not this account's) are dropped; the rest stay queued for the next sync.
+  Future<void> _retryPendingQuizzes(String uid) async {
+    final prefs = ref.read(prefsProvider);
+    final pending = AccountStore.pendingQuizzes(prefs, uid);
+    if (pending.isEmpty) return;
+    final server = QuizServer();
+    final keep = <String>[];
+    for (final sid in pending) {
+      final status = await server.completeById(sid);
+      if (status == 0 || status >= 500 || status == 401 || status == 429) keep.add(sid);
+    }
+    await AccountStore.setPendingQuizzes(prefs, uid, keep);
   }
 
   /// After a quiz has been completed on the backend: re-read the totals.
