@@ -48,7 +48,7 @@ class ChatController extends Notifier<ChatState> {
 
   /// Reply used from the quiz "Why? Ask Senior" sheet, tied to a question.
   void explainQuestion(Question q, String? userPrompt) {
-    final prompt = userPrompt ?? 'Why is the answer "${q.options[q.answer]}"?';
+    final prompt = userPrompt ?? (q.hasAnswer ? 'Why is the answer "${q.options[q.answer]}"?' : 'Explain this question: ${q.stem}');
     state = ChatState(
       contextLabel: 'About question · ${q.topic}',
       messages: [ChatMsg(fromUser: true, text: prompt)],
@@ -60,12 +60,16 @@ class ChatController extends Notifier<ChatState> {
         contextLabel: state.contextLabel,
         messages: [
           ...state.messages,
-          ChatMsg(
-            fromUser: false,
-            text: q.explanation,
-            sources: q.refs,
-            followUps: const ['Quiz me on this', 'Explain simpler', 'हिंदी में'],
-          ),
+          // A question this device holds no explanation for (production) gets the general helper's answer instead.
+          if (q.explanation.isEmpty)
+            SeniorBrain.reply(prompt)
+          else
+            ChatMsg(
+              fromUser: false,
+              text: q.explanation,
+              sources: q.refs,
+              followUps: const ['Quiz me on this', 'Explain simpler', 'हिंदी में'],
+            ),
         ],
       );
     });

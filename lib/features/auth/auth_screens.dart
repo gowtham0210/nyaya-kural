@@ -23,6 +23,29 @@ import '../../state/app_state.dart';
 final _emailRe = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 final _phoneRe = RegExp(r'^[6-9]\d{9}$');
 
+/// The 10 digits of an Indian mobile number typed in any common form (spaces, +91, 91), or null.
+String? _phoneDigits(String v) {
+  final d = v.replaceAll(RegExp(r'[\s+-]'), '');
+  final ten = d.length == 12 && d.startsWith('91') ? d.substring(2) : d;
+  return _phoneRe.hasMatch(ten) ? ten : null;
+}
+
+/// The backend identifies an account by email only, so a mobile-number account is stored under this address. The
+/// backend refuses a second account with the same email, which is what keeps one account per mobile number. The
+/// `.invalid` domain can never be a real mailbox, so it cannot clash with anyone's real email.
+String phoneAccountEmail(String tenDigits) => '91$tenDigits@phone.invalid';
+
+/// A mobile-number sign-up waiting for its one-time code.
+class PhoneSignup {
+  const PhoneSignup({required this.phone, required this.name, required this.password});
+  final String phone;
+  final String name;
+  final String password;
+}
+
+/// The placeholder one-time code accepted until an SMS provider is connected.
+const demoOtp = '123456';
+
 bool _validIdentity(String v) => _emailRe.hasMatch(v.trim()) || _phoneRe.hasMatch(v.replaceAll(RegExp(r'[\s+-]|^91'), ''));
 
 class _AuthFrame extends StatelessWidget {
@@ -88,6 +111,16 @@ Future<void> _pullProfile(WidgetRef ref) async {
   ref.read(userProvider.notifier).adoptServerProfile(d.cast<String, dynamic>());
 }
 
+/// Google sign-in is not connected to the backend yet, so in the production app it says so rather than pretending
+/// to sign anyone in.
+void _google(BuildContext context, WidgetRef ref) {
+  if (ref.read(noDemoDataProvider)) {
+    showToast(context, 'Google sign-in is not available yet. Use your email and password.', icon: 'info');
+    return;
+  }
+  _completeSignIn(context, ref);
+}
+
 void _completeSignIn(BuildContext context, WidgetRef ref) {
   ref.read(settingsProvider.notifier).update((s) => s.copyWith(signedIn: true, onboarded: true));
   context.go(R.home);
@@ -119,11 +152,9 @@ class _SignInState extends ConsumerState<SignInScreen> {
       pwErr = pw.text.length >= 6 ? null : 'Password must be at least 6 characters';
     });
     if (idErr != null || pwErr != null) return;
-    final email = id.text.trim();
-    if (!_emailRe.hasMatch(email)) {
-      setState(() => idErr = 'Sign in with your email address. Mobile number sign-in is not available yet.');
-      return;
-    }
+    final typed = id.text.trim();
+    final phone = _emailRe.hasMatch(typed) ? null : _phoneDigits(typed);
+    final email = phone != null ? phoneAccountEmail(phone) : typed;
     setState(() => busy = true);
     final err = await BackendAuth.instance.signIn(email, pw.text);
     if (!mounted) return;
@@ -134,7 +165,7 @@ class _SignInState extends ConsumerState<SignInScreen> {
       });
       return;
     }
-    ref.read(userProvider.notifier).startAccount(email: email);
+    ref.read(userProvider.notifier).startAccount(email: phone != null ? '' : email);
     await _pullProfile(ref);
     if (!mounted) return;
     _completeSignIn(context, ref);
@@ -163,9 +194,15 @@ class _SignInState extends ConsumerState<SignInScreen> {
         const SizedBox(height: 6),
         AppButton(busy ? 'Signing in…' : 'Sign in', onPressed: busy ? null : _submit),
         _orDivider(context),
-        AppButton('Continue with Google', kind: BtnKind.outline, height: 52, iconWidget: const GoogleG(size: 22), onPressed: () => _completeSignIn(context, ref)),
+        AppButton('Continue with Google', kind: BtnKind.outline, height: 52, iconWidget: const GoogleG(size: 22), onPressed: () => _google(context, ref)),
         const SizedBox(height: 8),
-        AppButton('Sign in with OTP', kind: BtnKind.outline, height: 52, icon: 'sms', onPressed: () => context.push(R.otp, extra: '+91 98765 43210')),
+        AppButton('Sign in with OTP', kind: BtnKind.outline, height: 52, icon: 'sms', onPressed: () {
+          if (ref.read(noDemoDataProvider)) {
+            showToast(context, 'Enter your mobile number and password above to sign in.', icon: 'info');
+            return;
+          }
+          context.push(R.otp, extra: '+91 98765 43210');
+        }),
         const SizedBox(height: 12),
         Center(
           child: Wrap(
@@ -246,8 +283,14 @@ class _SignUpState extends ConsumerState<SignUpScreen> {
       context.push(R.reminders);
       return;
     }
+    final digits = _phoneDigits(id.text);
+    if (digits != null && ref.read(noDemoDataProvider)) {
+      // Production: the code is checked first, then the account is created (see OtpScreen).
+      context.push(R.otp, extra: PhoneSignup(phone: digits, name: name.text.trim(), password: pw.text));
+      return;
+    }
     ref.read(userProvider.notifier).edit(name: name.text.trim(), handle: handle);
-    if (_phoneRe.hasMatch(id.text.replaceAll(' ', ''))) {
+    if (digits != null) {
       context.push(R.otp, extra: '+91 ${id.text.trim()}');
     } else {
       context.push(R.reminders);
@@ -313,8 +356,11 @@ class _SignUpState extends ConsumerState<SignUpScreen> {
 
 /// OTP entry. Any 6 digits are accepted in this frontend build; "123456" is shown as the hint.
 class OtpScreen extends ConsumerStatefulWidget {
-  const OtpScreen({super.key, required this.phone});
+  const OtpScreen({super.key, required this.phone, this.signup});
   final String phone;
+
+  /// Set for a real mobile-number sign-up: the account is created once the code is accepted.
+  final PhoneSignup? signup;
 
   @override
   ConsumerState<OtpScreen> createState() => _OtpState();
@@ -350,7 +396,48 @@ class _OtpState extends ConsumerState<OtpScreen> {
     super.dispose();
   }
 
+  bool _busy = false;
+
+  Future<void> _verifyAndRegister(PhoneSignup su) async {
+    if (ctrl.text != demoOtp) {
+      setState(() => err = 'That code is not right. Try again.');
+      return;
+    }
+    setState(() => _busy = true);
+    final auth = BackendAuth.instance;
+    final email = phoneAccountEmail(su.phone);
+    final failure = auth.signedIn && auth.isAnonymous ? await auth.upgradeGuest(email, su.password) : await auth.register(email, su.password, name: su.name);
+    if (!mounted) return;
+    if (failure != null) {
+      setState(() {
+        _busy = false;
+        err = failure.code == 'EMAIL_ALREADY_REGISTERED' ? 'This mobile number is already registered. Sign in instead.' : failure.message;
+      });
+      return;
+    }
+    final users = ref.read(userProvider.notifier);
+    users.startAccount(name: su.name);
+    await _pullProfile(ref);
+    if (!mounted) return;
+    // The server holds no name or number for a brand-new phone account yet: they are the learner's own input and are
+    // uploaded by the profile sync.
+    users.edit(phone: '+91 ${su.phone}');
+    if (ref.read(userProvider).name == UserNotifier.defaultName) users.edit(name: su.name);
+    if (ref.read(userProvider).handle.isEmpty) users.edit(handle: '@${su.name.toLowerCase().replaceAll(' ', '.')}');
+    setState(() => _busy = false);
+    context.push(R.reminders);
+  }
+
   void _verify() {
+    final su = widget.signup;
+    if (su != null) {
+      if (!_busy) _verifyAndRegister(su);
+      return;
+    }
+    if (ref.read(noDemoDataProvider)) {
+      setState(() => err = 'Phone sign-in is not available yet. Use your email and password.');
+      return;
+    }
     if (ctrl.text.length < 6) {
       setState(() => err = 'Enter the 6-digit code');
       return;
@@ -369,7 +456,7 @@ class _OtpState extends ConsumerState<OtpScreen> {
     final p = context.p;
     return _AuthFrame(
       title: 'Enter the code',
-      subtitle: 'We sent a 6-digit code to ${widget.phone}. (Demo: use 123456 or any 6 digits.)',
+      subtitle: widget.signup != null ? 'We sent a 6-digit code to +91 ${widget.signup!.phone}. (Demo code: $demoOtp)' : 'We sent a 6-digit code to ${widget.phone}. (Demo: use 123456 or any 6 digits.)',
       owl: Img.owlThink,
       children: [
         GestureDetector(
@@ -414,7 +501,7 @@ class _OtpState extends ConsumerState<OtpScreen> {
         ),
         if (err != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(err!, style: AppText.caption(color: AppColors.wrongText))),
         const SizedBox(height: 24),
-        AppButton('Verify and continue', onPressed: _verify),
+        AppButton(_busy ? 'Creating account…' : 'Verify and continue', onPressed: _busy ? null : _verify),
         const SizedBox(height: 8),
         Center(
           child: left > 0

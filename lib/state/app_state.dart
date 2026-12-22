@@ -5,12 +5,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/models/user.dart';
 import '../data/remote/backend_auth.dart';
+import '../core/app_env.dart';
 import '../data/repositories/content_source.dart';
+import 'account.dart';
 import 'achievement_state.dart';
 import 'coin_reward_state.dart';
 import 'server_sync.dart';
 
 /// Overridden in main.dart once content and preferences are loaded.
+/// True in production (every release build): no sample data anywhere. Tests override it to exercise that mode.
+final noDemoDataProvider = Provider<bool>((ref) => AppEnv.noDemoData);
+
 final contentProvider = Provider<AppContent>((ref) => throw UnimplementedError('contentProvider must be overridden'));
 final prefsProvider = Provider<SharedPreferences>((ref) => throw UnimplementedError('prefsProvider must be overridden'));
 
@@ -190,11 +195,12 @@ final settingsProvider = NotifierProvider<SettingsNotifier, AppSettings>(Setting
 
 /// The signed-in learner's profile (editable in Edit profile).
 class UserNotifier extends Notifier<UserProfile> {
-  static const _key = 'profile_v1';
+  static const _base = 'profile_v1';
+  String get _key => scopedKey(_base, ref.read(accountIdProvider));
 
   /// Profile fields the learner typed on this device and the server has not confirmed yet. Only these are ever
   /// uploaded: the demo profile (city, college, bio, phone ...) is never sent to a real account.
-  static const _kTyped = 'profile_typed_fields_v1';
+  String get _kTyped => scopedKey('profile_typed_fields_v1', ref.read(accountIdProvider));
   static const _uploadable = ['name', 'handle', 'city', 'college', 'bio', 'phone'];
 
   /// Shown for a signed-in learner whose account has no name yet.
@@ -206,11 +212,20 @@ class UserNotifier extends Notifier<UserProfile> {
 
   @override
   UserProfile build() {
-    final base = ref.read(contentProvider).user;
-    final raw = ref.read(prefsProvider).getString(_key);
+    // Rebuilt for every account: nothing of the previous account's profile or totals survives a sign-out or switch.
+    final uid = ref.watch(accountIdProvider);
+    final prefs = ref.read(prefsProvider);
+    final content = ref.read(contentProvider).user;
+    final stats = uid == signedOutId ? null : AccountStore.loadStats(prefs, uid);
     final auth = BackendAuth.instance;
+    final base = uid == signedOutId ? content : AccountStore.applyStats(blank(content, email: auth.email ?? ''), stats);
+    if (uid != signedOutId) {
+      // Keep this account's totals on the device so they are on screen at once after a restart.
+      listenSelf((_, next) => AccountStore.saveStats(prefs, uid, next, lastActiveDay: dayKey()));
+    }
+    final raw = prefs.getString(_key);
     final real = auth.signedIn && !auth.isAnonymous;
-    if (raw == null) return real ? blank(base, email: auth.email ?? '') : base;
+    if (raw == null) return real || uid != signedOutId ? base : content;
     try {
       final j = jsonDecode(raw) as Map<String, dynamic>;
       return base.copyWith(
@@ -314,24 +329,33 @@ class UserNotifier extends Notifier<UserProfile> {
   /// Totals as the backend holds them. When the backend pays rewards they replace the local figures (no adding);
   /// otherwise the local totals are left alone.
   void syncFromServer(Map<String, dynamic> j, {bool announceCoins = false}) {
-    if (j['rewardsEnabled'] != true) return;
     int? n(String k) => (j[k] as num?)?.toInt();
+    final paid = j['rewardsEnabled'] == true;
     final before = state;
-    final coins = n('coins');
+    final coins = paid ? n('coins') : null;
+    // What the backend counts from the learner's answers (accuracy, answered, battles) is adopted whether or not it
+    // pays rewards. XP, coins and streak replace the local figures only when it does.
     state = state.copyWith(
-      lifetimeXp: n('lifetimeXp'),
+      lifetimeXp: paid ? n('lifetimeXp') : null,
       coins: coins,
-      streak: n('streak'),
-      bestStreak: n('bestStreak'),
+      streak: paid ? n('streak') : null,
+      bestStreak: paid ? n('bestStreak') : null,
       questionsAnswered: n('questionsAnswered'),
-      accuracy: (j['accuracy'] as num?)?.toDouble(),
+      accuracy: _fraction(j['accuracy']),
       battlesWon: n('battlesWon'),
       battlesLost: n('battlesLost'),
-      leagueIndex: n('leagueIndex'),
+      leagueIndex: paid ? n('leagueIndex') : null,
     );
     if (announceCoins && coins != null && coins > before.coins) {
       ref.read(coinRewardProvider.notifier).publish(amount: coins - before.coins, balanceAfter: coins);
     }
+  }
+
+  /// The backend sends accuracy as a fraction (0.7); a value above 1 is taken as a percentage.
+  static double? _fraction(Object? v) {
+    if (v is! num) return null;
+    final d = v.toDouble();
+    return (d > 1 ? d / 100 : d).clamp(0.0, 1.0);
   }
 
   /// This week's points as the backend ranks them (league standings).

@@ -17,7 +17,9 @@ import '../../core/widgets/pressable.dart';
 import '../../core/widgets/progress.dart';
 import '../../core/widgets/surfaces.dart';
 import '../../core/widgets/sym.dart';
+import '../../core/widgets/feedback.dart';
 import '../../state/app_state.dart';
+import '../auth/account_gate.dart';
 import '../../state/quiz_state.dart';
 
 /// Splash: brand on purple, then routes to onboarding or Home.
@@ -37,7 +39,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
     _t = Timer(const Duration(milliseconds: 1700), () {
       if (!mounted) return;
       final s = ref.read(settingsProvider);
-      context.go(s.onboarded ? R.home : R.welcome);
+      if (!ref.read(noDemoDataProvider)) return context.go(s.onboarded ? R.home : R.welcome);
+      // A signed-out device never opens on someone's saved state: a registered account goes straight in, anyone
+      // else is asked to sign in or register.
+      context.go(hasRealAccount() ? R.home : (s.onboarded ? R.signIn : R.welcome));
     });
   }
 
@@ -55,7 +60,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Pic(Img.owlWave, size: 150).animate().scale(begin: const Offset(0.7, 0.7), duration: 500.ms, curve: Curves.easeOutBack).fadeIn(duration: 350.ms),
+            // The wave hand and sparkle sit to one side of the owl, so it is nudged left to look centred over the name.
+            Transform.translate(offset: const Offset(-14, 0), child: const Pic(Img.owlWave, size: 150)).animate().scale(begin: const Offset(0.7, 0.7), duration: 500.ms, curve: Curves.easeOutBack).fadeIn(duration: 350.ms),
             const SizedBox(height: 16),
             const _Brand(size: 34).animate().fadeIn(delay: 250.ms, duration: 400.ms).slideY(begin: 0.3),
             const SizedBox(height: 6),
@@ -290,6 +296,20 @@ class _ChoiceCard extends StatelessWidget {
   }
 }
 
+/// The five-question warm-up that ends onboarding. [back] is where its back arrow returns to.
+void _startWarmup(BuildContext context, WidgetRef ref, String back) {
+  ref.read(quizProvider.notifier).start(QuizConfig(
+    kind: QuizKind.warmup,
+    title: 'Warm-up',
+    chip: 'Warm-up · Constitution and BNS',
+    questionIds: const ['coi-2', 'bns-5', 'coi-12', 'bnss-2', 'coi-1'],
+    backRoute: back,
+    xpPerCorrect: 5,
+    minutes: 2,
+  ));
+  context.push(R.quiz);
+}
+
 /// 3 · Goal.
 class OnbGoalScreen extends ConsumerWidget {
   const OnbGoalScreen({super.key});
@@ -301,7 +321,15 @@ class OnbGoalScreen extends ConsumerWidget {
     return _OnbFrame(
       step: 2,
       cta: context.t('Continue'),
-      onCta: () => context.push(R.plan),
+      onCta: () {
+        // "Just curious" has no exam to plan for: straight to the warm-up question.
+        if (c.goal(s.goalId).code == 'ME') {
+          ref.read(settingsProvider.notifier).update((x) => x.copyWith(examDays: 0));
+          _startWarmup(context, ref, R.goal);
+        } else {
+          context.push(R.plan);
+        }
+      },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -345,22 +373,13 @@ class _OnbPlanState extends ConsumerState<OnbPlanScreen> {
     return _OnbFrame(
       step: 3,
       cta: 'Take a 5-question warm-up',
-      onCta: () {
-        ref.read(quizProvider.notifier).start(const QuizConfig(
-          kind: QuizKind.warmup,
-          title: 'Warm-up',
-          chip: 'Warm-up · Constitution and BNS',
-          questionIds: ['coi-2', 'bns-5', 'coi-12', 'bnss-2', 'coi-1'],
-          backRoute: R.plan,
-          xpPerCorrect: 5,
-          minutes: 2,
-        ));
-        context.push(R.quiz);
-      },
+      onCta: () => _startWarmup(context, ref, R.plan),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           OwlSays("Let's plan your ${g.code == 'ME' ? 'learning' : g.code} prep.", asset: Img.owlThink),
+          // "Just curious" has no exam, so it is not asked for a date.
+          if (g.code != 'ME') ...[
           const SizedBox(height: 22),
           Text('When is your exam?', style: AppText.cardTitle(color: p.ink)),
           const SizedBox(height: 10),
@@ -392,6 +411,7 @@ class _OnbPlanState extends ConsumerState<OnbPlanScreen> {
           ),
           const SizedBox(height: 8),
           Text("We'll show a countdown and plan your weeks around it.", style: AppText.caption(color: p.muted, w: FontWeight.w500)),
+          ],
           const SizedBox(height: 22),
           Text('Daily goal', style: AppText.cardTitle(color: p.ink)),
           const SizedBox(height: 10),
@@ -440,11 +460,15 @@ class _OnbFirstWinState extends ConsumerState<OnbFirstWinScreen> {
       step: 4,
       cta: 'Continue with phone number',
       onCta: () => context.push(R.signUp, extra: 'phone'),
-      secondary: 'Skip for now',
-      onSecondary: () => context.push(R.reminders),
+      secondary: 'Sign up with email',
+      onSecondary: () => context.push(R.signUp),
       footer: Padding(
         padding: const EdgeInsets.only(bottom: 10),
-        child: AppButton('Continue with Google', kind: BtnKind.outline, height: 48, icon: 'mail', onPressed: () {
+        child: AppButton('Continue with Google', kind: BtnKind.outline, height: 48, iconWidget: const GoogleG(size: 22), onPressed: () {
+          if (ref.read(noDemoDataProvider)) {
+            showToast(context, 'Google sign-in is not available yet. Use your phone number or email.', icon: 'info');
+            return;
+          }
           ref.read(settingsProvider.notifier).update((x) => x.copyWith(signedIn: true));
           context.push(R.reminders);
         }),
@@ -492,7 +516,7 @@ class OnbRemindersScreen extends ConsumerWidget {
   }
 
   void _finish(BuildContext context, WidgetRef ref, bool reminders) {
-    ref.read(settingsProvider.notifier).update((x) => x.copyWith(streakReminder: reminders, onboarded: true, signedIn: true));
+    ref.read(settingsProvider.notifier).update((x) => x.copyWith(streakReminder: reminders, onboarded: true, signedIn: ref.read(noDemoDataProvider) ? hasRealAccount() : true));
     context.go(R.home);
   }
 

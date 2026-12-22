@@ -10,6 +10,10 @@ import 'arena_server_state.dart';
 /// profiles only fill an empty table: they are marked `sample`, have no rank and are never counted as learners.
 const int leagueTableSize = 12;
 
+/// Whether league cards (rank, "promotion zone", ...) may be shown. In production only when the server really ranks the
+/// learner; otherwise the numbers would be invented on the device.
+final showLeagueProvider = Provider<bool>((ref) => !ref.watch(noDemoDataProvider) || ref.watch(serverLeagueProvider) != null);
+
 final leagueTableProvider = Provider<List<LeagueEntry>>((ref) {
   final c = ref.watch(contentProvider);
   final server = ref.watch(serverLeagueProvider);

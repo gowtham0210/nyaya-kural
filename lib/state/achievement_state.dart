@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'account.dart';
 import 'app_state.dart';
 
 /// One newly earned achievement. [serial] is unique per unlock.
@@ -13,12 +14,13 @@ class AchievementUnlock {
 /// (see `UserNotifier.applyProgress`). Each achievement is announced once, and
 /// remembered across launches so it never plays again.
 class AchievementUnlockController extends Notifier<AchievementUnlock?> {
-  static const _key = 'achievements_announced_v1';
+  String get _key => scopedKey('achievements_announced_v1', ref.read(accountIdProvider));
   int _serial = 0;
-  late final Set<String> _announced;
+  late Set<String> _announced;
 
   @override
   AchievementUnlock? build() {
+    ref.watch(accountIdProvider);
     _announced = (ref.read(prefsProvider).getStringList(_key) ?? const <String>[]).toSet();
     return null;
   }

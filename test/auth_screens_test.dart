@@ -96,13 +96,14 @@ void main() {
     expect(BackendAuth.instance.signedIn, isFalse);
   });
 
-  testWidgets('a mobile number cannot sign in yet and says so, without calling the backend', (t) async {
+  testWidgets('a mobile number signs in with its password through the same account as at sign-up', (t) async {
+    routes['POST /auth/login'] = (_) => ok(session());
     await open(t, R.signIn);
     await type(t, 0, '9876543210');
     await type(t, 1, 'secret-pw');
     await tap(t, 'Sign in');
-    expect(find.textContaining('Mobile number sign-in is not available yet'), findsOneWidget);
-    expect(calls, isEmpty);
+    expect(calls.where((c) => c.method == 'POST' && c.url.path.endsWith('/auth/login')), isNotEmpty);
+    expect(find.textContaining('not available yet'), findsNothing);
   });
 
   testWidgets('create account: the password must have 8 characters, then the account is registered', (t) async {

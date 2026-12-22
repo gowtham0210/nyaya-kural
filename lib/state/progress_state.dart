@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/models/exam.dart';
+import 'account.dart';
 import 'app_state.dart';
 import 'server_sync.dart';
 
@@ -58,6 +59,48 @@ class Progress {
   final int dailyLimit;
   final int setsUsed;
 
+  Map<String, dynamic> toJson() => {
+        'completedLessons': completedLessons.toList(),
+        'dailyQuizDone': dailyQuizDone,
+        'minutesToday': minutesToday,
+        'xpToday': xpToday,
+        'activeToday': activeToday,
+        'battleWinsToday': battleWinsToday,
+        'questionsToday': questionsToday,
+        'correctToday': correctToday,
+        'mistakes': [for (final m in mistakes) {'q': m.questionId, 's': m.status, 'w': m.when}],
+        'openedChest': openedChest,
+        'firstWin': firstWin,
+        'stayOrders': stayOrders,
+        'leaguePromotedSeen': leaguePromotedSeen,
+        'setsUsed': setsUsed,
+      };
+
+  /// [day] is the day the snapshot was taken; the "today" counters start again on a new day.
+  static Progress fromJson(Map<String, dynamic> j, {required bool sameDay}) {
+    int n(String k, int d) => (j[k] as num?)?.toInt() ?? d;
+    bool b(String k) => j[k] == true;
+    return Progress(
+      completedLessons: {...?(j['completedLessons'] as List?)?.cast<String>()},
+      dailyQuizDone: sameDay && b('dailyQuizDone'),
+      minutesToday: sameDay ? n('minutesToday', 0) : 0,
+      xpToday: sameDay ? n('xpToday', 0) : 0,
+      activeToday: sameDay && b('activeToday'),
+      battleWinsToday: sameDay ? n('battleWinsToday', 0) : 0,
+      questionsToday: sameDay ? n('questionsToday', 0) : 0,
+      correctToday: sameDay ? n('correctToday', 0) : 0,
+      mistakes: [
+        for (final m in (j['mistakes'] as List? ?? const []))
+          MistakeEntry(questionId: (m as Map)['q'] as String, status: m['s'] as String, when: m['w'] as String),
+      ],
+      openedChest: b('openedChest'),
+      firstWin: b('firstWin'),
+      stayOrders: n('stayOrders', 1),
+      leaguePromotedSeen: b('leaguePromotedSeen'),
+      setsUsed: sameDay ? n('setsUsed', 0) : 0,
+    );
+  }
+
   int get toReview => mistakes.where((m) => m.status != 'fixed').length;
 
   Progress copyWith({
@@ -97,7 +140,22 @@ class Progress {
 
 class ProgressNotifier extends Notifier<Progress> {
   @override
-  Progress build() => _initial();
+  Progress build() {
+    // One learner's progress at a time: a different account starts from that account's own saved copy (or empty).
+    final uid = ref.watch(accountIdProvider);
+    if (!ref.watch(noDemoDataProvider) && uid == signedOutId) return _initial();
+    final prefs = ref.read(prefsProvider);
+    if (uid != signedOutId) {
+      listenSelf((_, next) => AccountStore.saveProgress(prefs, uid, {...next.toJson(), 'day': dayKey()}));
+    }
+    final saved = uid == signedOutId ? null : AccountStore.loadProgress(prefs, uid);
+    if (saved != null) {
+      try {
+        return Progress.fromJson(saved, sameDay: saved['day'] == dayKey());
+      } catch (_) {}
+    }
+    return ref.watch(noDemoDataProvider) ? const Progress(minutesToday: 0, xpToday: 0) : _initial();
+  }
 
   static Progress _initial() => const Progress(
         completedLessons: {'bns-body-1', 'bns-body-2'},
@@ -169,9 +227,9 @@ class ProgressNotifier extends Notifier<Progress> {
   void openChest() => state = state.copyWith(openedChest: true);
   void promotedSeen() => state = state.copyWith(leaguePromotedSeen: true);
   void useStayOrder() => state = state.copyWith(stayOrders: (state.stayOrders - 1).clamp(0, 9));
-  void resetDay() => state = state.copyWith(dailyQuizDone: false, xpToday: 30, activeToday: false, battleWinsToday: 0, minutesToday: 6, questionsToday: 0, correctToday: 0, setsUsed: 0);
+  void resetDay() => state = state.copyWith(dailyQuizDone: false, xpToday: ref.read(noDemoDataProvider) ? 0 : 30, activeToday: false, battleWinsToday: 0, minutesToday: ref.read(noDemoDataProvider) ? 0 : 6, questionsToday: 0, correctToday: 0, setsUsed: 0);
   void battleWon() => state = state.copyWith(battleWinsToday: state.battleWinsToday + 1);
-  void resetAll() => state = _initial();
+  void resetAll() => state = ref.read(noDemoDataProvider) ? const Progress(minutesToday: 0, xpToday: 0) : _initial();
 }
 
 final progressProvider = NotifierProvider<ProgressNotifier, Progress>(ProgressNotifier.new);
@@ -190,12 +248,16 @@ class LibraryState {
 }
 
 class LibraryNotifier extends Notifier<LibraryState> {
-  static const _kSaved = 'library_saved_v1';
-  static const _kRead = 'library_read_v1';
+  String get _kSaved => scopedKey('library_saved_v1', ref.read(accountIdProvider));
+  String get _kRead => scopedKey('library_read_v1', ref.read(accountIdProvider));
 
   @override
   LibraryState build() {
+    final uid = ref.watch(accountIdProvider);
     final p = ref.read(prefsProvider);
+    // In production a new or signed-out account starts with nothing saved, never the sample items.
+    if (ref.watch(noDemoDataProvider) && uid != signedOutId && p.getStringList(scopedKey('library_saved_v1', uid)) == null) return const LibraryState();
+    if (ref.watch(noDemoDataProvider) && uid == signedOutId) return const LibraryState();
     final saved = p.getStringList(_kSaved);
     final read = p.getStringList(_kRead);
     return LibraryState(
@@ -271,7 +333,10 @@ final inboxReadProvider = NotifierProvider<InboxNotifier, Set<String>>(InboxNoti
 /// Mock exam attempts (history).
 class AttemptsNotifier extends Notifier<List<MockAttempt>> {
   @override
-  List<MockAttempt> build() => ref.read(contentProvider).seedAttempts;
+  List<MockAttempt> build() {
+    ref.watch(accountIdProvider);
+    return ref.watch(noDemoDataProvider) ? const [] : ref.read(contentProvider).seedAttempts;
+  }
 
   void add(MockAttempt a) => state = [a, ...state];
   MockAttempt? byId(String id) {
