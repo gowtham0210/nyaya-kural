@@ -45,6 +45,9 @@ abstract final class R {
   static const aibeHub = '/practice/aibe';
   static const search = '/search';
 
+  /// Nyaya Kural - Legal FAQs (internal preview; registered only when AppEnv.legalFaqPreview is on).
+  static const legalFaq = '/legal-faqs';
+
   // Laws
   static const laws = '/laws';
   static String act(String id) => '/laws/$id';

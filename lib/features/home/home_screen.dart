@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/routes.dart';
+import '../../core/app_env.dart';
 import '../../core/constants/assets.dart';
 import '../../core/l10n/strings.dart';
 import '../../core/motion/motion.dart';
@@ -24,6 +25,7 @@ import '../../state/app_state.dart';
 import '../../state/league_state.dart';
 import '../../state/progress_state.dart';
 import '../discover/discover_widgets.dart';
+import '../faq/faq_entry.dart';
 import '../learn/lesson_sheet.dart';
 import '../quiz/quiz_plans.dart';
 import 'home_widgets.dart';
@@ -107,8 +109,10 @@ class HomeScreen extends ConsumerWidget {
           _pad(SectionHeader(context.t('Continue learning'), action: context.t('Full path'), onAction: () => context.push(R.learn))),
           const SizedBox(height: 8),
           _pad(ContinueLearningCard(chapter: chapter, subject: subject, done: done, onStart: startLesson, onLesson: startLesson)),
-          const SizedBox(height: 14),
-          _pad(const LeagueSnippet()),
+          if (ref.watch(showLeagueProvider)) ...[
+            const SizedBox(height: 14),
+            _pad(const LeagueSnippet()),
+          ],
           const SizedBox(height: 22),
           _pad(SectionHeader('Daily quests', trailingText: 'Resets in ${24 - now.hour}h')),
           const SizedBox(height: 8),
@@ -117,8 +121,10 @@ class HomeScreen extends ConsumerWidget {
       case HomeVariant.streakRisk:
         children.addAll([
           _pad(_StreakRiskCard(streak: user.streak, stayOrders: prog.stayOrders, onSave: () => launchQuiz(context, ref, QuizPlans.daily(c)))),
-          const SizedBox(height: 14),
-          _pad(_LeagueEndsCard()),
+          if (ref.watch(showLeagueProvider)) ...[
+            const SizedBox(height: 14),
+            _pad(_LeagueEndsCard()),
+          ],
           const SizedBox(height: 22),
           _pad(SectionHeader(context.t('Continue learning'), action: context.t('Full path'), onAction: () => context.push(R.learn))),
           const SizedBox(height: 8),
@@ -141,12 +147,16 @@ class HomeScreen extends ConsumerWidget {
     }
 
     if (v != HomeVariant.day1) {
-      final j = c.judgment('puttaswamy')!;
+      final j = c.judgmentOfTheDay;
       children.addAll([
-        const SizedBox(height: 22),
-        _pad(JudgmentOfDayCard(judgment: j, onRead: () => context.push(R.judgment(j.id)), onQuiz: () => launchQuiz(context, ref, QuizPlans.judgment(j)))),
-        const SizedBox(height: 14),
-        _pad(TipOfDayCard(tip: c.tips.first, onTap: () => context.push(R.tip(c.tips.first.id)))),
+        if (j != null) ...[
+          const SizedBox(height: 22),
+          _pad(JudgmentOfDayCard(judgment: j, onRead: () => context.push(R.judgment(j.id)), onQuiz: () => launchQuiz(context, ref, QuizPlans.judgment(j)))),
+        ],
+        if (c.tips.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          _pad(TipOfDayCard(tip: c.tips.first, onTap: () => context.push(R.tip(c.tips.first.id)))),
+        ],
         const SizedBox(height: 22),
         _pad(SectionHeader('Quick practice')),
         const SizedBox(height: 8),
@@ -166,6 +176,10 @@ class HomeScreen extends ConsumerWidget {
             ],
           ),
         ),
+        if (AppEnv.legalFaqPreview) ...[
+          const SizedBox(height: 14),
+          _pad(const LegalFaqEntryCard()),
+        ],
         const SizedBox(height: 22),
         _pad(SectionHeader('Law library', action: 'Open', onAction: () => context.push(R.laws))),
         const SizedBox(height: 8),

@@ -18,6 +18,9 @@ import '../features/profile/profile_screens.dart';
 import '../features/quiz/quiz_result_screen.dart';
 import '../features/quiz/quiz_screen.dart';
 import '../features/review/review_screens.dart';
+import '../core/app_env.dart';
+import '../features/auth/account_gate.dart';
+import '../features/faq/faq_screen.dart';
 import 'routes.dart';
 import 'shell.dart';
 
@@ -38,7 +41,7 @@ GoRouter createRouter({String initialLocation = R.splash}) {
       _r(R.reminders, (_, _) => const OnbRemindersScreen()),
       _r(R.signIn, (_, _) => const SignInScreen()),
       _r(R.signUp, (_, s) => SignUpScreen(mode: s.extra as String?)),
-      _r(R.otp, (_, s) => OtpScreen(phone: (s.extra as String?) ?? '+91 98765 43210')),
+      _r(R.otp, (_, s) => s.extra is PhoneSignup ? OtpScreen(phone: '+91 ${(s.extra as PhoneSignup).phone}', signup: s.extra as PhoneSignup) : OtpScreen(phone: (s.extra as String?) ?? '+91 98765 43210')),
       _r(R.forgot, (_, _) => const ForgotPasswordScreen()),
       _r(R.resetDone, (_, s) => ResetPasswordScreen(token: s.uri.queryParameters['token'])),
 
@@ -48,9 +51,9 @@ GoRouter createRouter({String initialLocation = R.splash}) {
         branches: [
           StatefulShellBranch(routes: [_r(R.home, (_, _) => const HomeScreen())]),
           StatefulShellBranch(routes: [_r(R.practice, (_, _) => const PracticeScreen())]),
-          StatefulShellBranch(routes: [_r(R.arena, (_, _) => const ArenaScreen())]),
+          StatefulShellBranch(routes: [_r(R.arena, (_, _) => const AccountGate(reason: 'Battles and leagues need an account, so your scores and rewards are yours.', child: ArenaScreen()))]),
           StatefulShellBranch(routes: [_r(R.discover, (_, _) => const DiscoverScreen())]),
-          StatefulShellBranch(routes: [_r(R.profile, (_, _) => const ProfileScreen())]),
+          StatefulShellBranch(routes: [_r(R.profile, (_, _) => const AccountGate(child: ProfileScreen()))]),
         ],
       ),
 
@@ -72,6 +75,7 @@ GoRouter createRouter({String initialLocation = R.splash}) {
       _r(R.clatHub, (_, _) => const ExamHubScreen(kind: ExamKind.clat)),
       _r(R.aibeHub, (_, _) => const ExamHubScreen(kind: ExamKind.aibe)),
       _r(R.search, (_, _) => const SearchScreen()),
+      if (AppEnv.legalFaqPreview) _r(R.legalFaq, (_, _) => const LegalFaqScreen()),
 
       // Laws
       _r(R.laws, (_, _) => const LawsScreen()),
