@@ -1,12 +1,10 @@
 import 'dart:math' as math;
 
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/routes.dart';
-import '../../core/constants/assets.dart';
 import '../../core/motion/motion.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
@@ -25,6 +23,7 @@ import '../../state/arena_server_state.dart';
 import '../../state/battle_state.dart';
 import '../../state/league_state.dart';
 import '../../state/progress_state.dart';
+export 'battle_result_screen.dart' show BattleVerdictScreen;
 
 /// Arena tab: weekly league, all leagues, battles.
 class ArenaScreen extends ConsumerStatefulWidget {
@@ -65,6 +64,13 @@ class _WeekTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.p;
+    // Production: no league table until the server ranks learners (nothing is made up on the device).
+    if (!ref.watch(showLeagueProvider)) {
+      return const Padding(
+        padding: EdgeInsets.only(top: 24),
+        child: EmptyState(title: 'The weekly league is not open yet', message: 'The ranking of top learners appears here once learners start earning league points. Keep practising!'),
+      );
+    }
     final table = ref.watch(leagueTableProvider);
     final user = ref.watch(userProvider);
     final rank = ref.watch(myRankProvider);
@@ -204,6 +210,76 @@ class _LeaguesTab extends ConsumerWidget {
   }
 }
 
+/// Public battles other learners have opened and are waiting in (existing `GET /battles`).
+final openBattlesProvider = FutureProvider.autoDispose<({List<Map<String, dynamic>>? items, String code})>((ref) async {
+  final api = ref.read(battleProvider.notifier).api;
+  final items = await api.openBattles(null);
+  return (items: items, code: api.lastCode);
+});
+
+class _WaitingOpponents extends ConsumerWidget {
+  const _WaitingOpponents();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.p;
+    final open = ref.watch(openBattlesProvider);
+    String note(String text) => text;
+    Widget message(String text) => Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(note(text), style: AppText.small(color: p.muted, w: FontWeight.w400)));
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 18),
+      Row(children: [
+        Expanded(child: Text('Waiting for an opponent', style: AppText.h2(color: p.ink))),
+        TextLink('Refresh', onTap: () => ref.invalidate(openBattlesProvider)),
+      ]),
+      const SizedBox(height: 4),
+      ...open.when(
+        loading: () => [const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5))))],
+        error: (_, _) => [message('Could not load opponents. Pull to refresh or try again.')],
+        data: (r) {
+          if (r.items == null) {
+            return [
+              message(switch (r.code) {
+                'ACCOUNT_REQUIRED' => 'Create an account to play real opponents.',
+                'NETWORK' => 'Cannot reach the server. Check your connection and refresh.',
+                'UNAUTHORIZED' || 'NO_SESSION' => 'Sign in to see who is waiting.',
+                _ => 'Could not load opponents. Try again.',
+              })
+            ];
+          }
+          if (r.items!.isEmpty) return [message('No one is waiting right now. Tap "Find a real opponent" and you will be matched as soon as someone joins.')];
+          return [
+            for (final b in r.items!)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: AppCard(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(children: [
+                    Avatar(((b['creator'] as Map?)?['name'] as String?) ?? 'Learner', size: 42),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(((b['creator'] as Map?)?['name'] as String?) ?? 'Learner', style: AppText.heading(15, color: p.ink)),
+                        Text([
+                          if ((((b['creator'] as Map?)?['city'] as String?) ?? '').isNotEmpty) (b['creator'] as Map)['city'] as String,
+                          (b['topicLabel'] as String?) ?? 'Mixed',
+                        ].join(' · '), style: AppText.caption(color: p.muted, w: FontWeight.w500)),
+                      ]),
+                    ),
+                    AppButton('Battle', kind: BtnKind.tint, height: 40, expand: false, fontSize: 13, onPressed: () {
+                      ref.read(battleProvider.notifier).joinOpen(b);
+                      context.push(R.battleMatch);
+                    }),
+                  ]),
+                ),
+              ),
+          ];
+        },
+      ),
+    ]);
+  }
+}
+
 class _BattlesTab extends ConsumerWidget {
   const _BattlesTab();
 
@@ -239,10 +315,13 @@ class _BattlesTab extends ConsumerWidget {
         const SizedBox(width: 10),
         Expanded(child: StatTile(value: total == 0 ? '0%' : '${(user.battlesWon / total * 100).round()}%', label: 'Win rate')),
       ]),
-      const SizedBox(height: 18),
-      Text('Practice against a sample opponent', style: AppText.h2(color: p.ink)),
-      Text('Sample profiles, not real learners. Practice matches do not count for rankings.', style: AppText.small(color: p.muted, w: FontWeight.w400)),
-      const SizedBox(height: 8),
+      const _WaitingOpponents(),
+      if (c.opponents.isNotEmpty) ...[
+        const SizedBox(height: 18),
+        Text('Practice against a sample opponent', style: AppText.h2(color: p.ink)),
+        Text('Sample profiles, not real learners. Practice matches do not count for rankings.', style: AppText.small(color: p.muted, w: FontWeight.w400)),
+        const SizedBox(height: 8),
+      ],
       for (final o in c.opponents)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
@@ -353,17 +432,19 @@ class _LobbyState extends ConsumerState<BattleLobbyScreen> {
           ref.read(battleProvider.notifier).findOnline(topic);
           context.push(R.battleMatch);
         }),
-        const SizedBox(height: 8),
-        AppButton('Practice vs sample opponent', kind: BtnKind.outline, height: 48, icon: 'school', onPressed: () {
-          ref.read(battleProvider.notifier).findMatch(topic);
-          context.push(R.battleMatch);
-        }),
+        if (ref.watch(contentProvider).opponents.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          AppButton('Practice vs sample opponent', kind: BtnKind.outline, height: 48, icon: 'school', onPressed: () {
+            ref.read(battleProvider.notifier).findMatch(topic);
+            context.push(R.battleMatch);
+          }),
+        ],
       ]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Center(child: GloveBadge(size: 150)),
         Center(child: Text('Pick your battlefield', style: AppText.h1(color: p.ink))),
         const SizedBox(height: 4),
-        Center(child: Text('5 questions, 15 seconds each. A real match is scored by the server and counts for rankings. Practice matches do not.', textAlign: TextAlign.center, style: AppText.bodyText(color: p.muted))),
+        Center(child: Text('5 questions, 15 seconds each. A real match is scored by the server and counts for rankings. Some matches do not count towards rankings.', textAlign: TextAlign.center, style: AppText.bodyText(color: p.muted))),
         const SizedBox(height: 20),
         Wrap(spacing: 10, runSpacing: 10, children: [
           for (final t in topics) FilterPill(t.$1, icon: t.$2, selected: topic == t.$1, onTap: () => setState(() => topic = t.$1)),
@@ -449,7 +530,7 @@ class _MatchState extends ConsumerState<BattleMatchScreen> with SingleTickerProv
             context.go(R.arena);
           })),
           const Spacer(),
-          Text(counting ? 'Get ready' : (b.phase == BattlePhase.lobby ? 'Finding an opponent…' : (b.online ? 'Opponent found' : 'Practice opponent')), style: AppText.heading(16, color: AppColors.yellow)),
+          Text(counting ? 'Get ready' : (b.phase == BattlePhase.lobby ? 'Finding an opponent…' : (b.online ? 'Opponent found' : (b.bot ? 'Opponent found' : 'Practice opponent'))), style: AppText.heading(16, color: AppColors.yellow)),
           if (b.notice != null) ...[
             const SizedBox(height: 10),
             Padding(padding: const EdgeInsets.symmetric(horizontal: 28), child: Text(b.notice!, textAlign: TextAlign.center, style: AppText.body(14, color: Colors.white))),
@@ -478,7 +559,7 @@ class _MatchState extends ConsumerState<BattleMatchScreen> with SingleTickerProv
                     Opacity(opacity: vs.clamp(0.0, 1.0), child: Transform.scale(scale: 0.6 + 0.4 * vs, child: Text('VS', style: AppText.heading(28, color: Colors.white)))),
                   ]),
                 ),
-                Opacity(opacity: slide, child: Transform.translate(offset: Offset(70 * (1 - slide), 0), child: _Fighter(name: b.opponent.name, sub: b.online ? b.opponent.city : '${b.opponent.city} · ${b.opponent.xp} XP · sample', color: AppColors.coral))),
+                Opacity(opacity: slide, child: Transform.translate(offset: Offset(70 * (1 - slide), 0), child: _Fighter(name: b.opponent.name, sub: (b.online || b.bot) ? b.opponent.city : '${b.opponent.city} · ${b.opponent.xp} XP · sample', color: AppColors.coral))),
               ]);
             },
           ),
@@ -560,10 +641,13 @@ class BattleLiveScreen extends ConsumerWidget {
     final b = ref.watch(battleProvider);
     final c = ref.watch(contentProvider);
     ref.listen(battleProvider, (prev, next) {
-      if (next?.phase == BattlePhase.verdict) context.pushReplacement(R.battleVerdict);
+      if (next?.phase == BattlePhase.verdict) context.go(R.battleVerdict);
     });
     if (b == null || b.phase == BattlePhase.verdict) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => context.mounted ? context.go(R.arena) : null);
+      // A finished match goes to its result screen. (It used to be sent to the Arena here as well, which raced with
+      // the move to the result and could win, so the result was never shown.) With no battle at all, go to the Arena.
+      final target = b == null ? R.arena : R.battleVerdict;
+      WidgetsBinding.instance.addPostFrameCallback((_) => context.mounted ? context.go(target) : null);
       return const Scaffold();
     }
     final q = b.current ?? c.question(b.questionIds[b.index])!;
@@ -655,113 +739,5 @@ class _ScoreBox extends StatelessWidget {
       ]),
       Text(hidden ? '?' : '$score', style: AppText.heading(30, color: color)),
     ]);
-  }
-}
-
-/// Result of a battle.
-class BattleVerdictScreen extends ConsumerStatefulWidget {
-  const BattleVerdictScreen({super.key});
-
-  @override
-  ConsumerState<BattleVerdictScreen> createState() => _VerdictState();
-}
-
-class _VerdictState extends ConsumerState<BattleVerdictScreen> {
-  late final BattleState? b = ref.read(battleProvider);
-
-  @override
-  void initState() {
-    super.initState();
-    final s = b;
-    if (s != null) {
-      if (s.won && s.myScore != s.oppScore) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) playFx(ref, Fx.gavel);
-        });
-      }
-      // A practice match pays nothing and never changes weekly XP or rankings. A real match was paid (or not) by the
-      // backend, whose totals the controller has already read back.
-      Future.microtask(() {
-        if (s.won) ref.read(progressProvider.notifier).battleWon();
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.p;
-    final s = b;
-    final c = ref.watch(contentProvider);
-    if (s == null) return Scaffold(body: EmptyState(title: 'No battle found', action: 'Back to Arena', onAction: () => context.go(R.arena)));
-    final tie = s.myScore == s.oppScore;
-    final won = s.won && !tie;
-    return PageScaffold(
-      title: 'Verdict',
-      showBack: false,
-      bottom: Row(children: [
-        Expanded(child: AppButton('Arena', kind: BtnKind.outline, onPressed: () {
-          ref.read(battleProvider.notifier).clear();
-          context.go(R.arena);
-        })),
-        const SizedBox(width: 10),
-        Expanded(child: AppButton('Rematch', onPressed: () {
-          final t = s.topic;
-          if (s.online) {
-            ref.read(battleProvider.notifier).findOnline(t);
-          } else {
-            ref.read(battleProvider.notifier).findMatch(t);
-          }
-          context.pushReplacement(R.battleMatch);
-        })),
-      ]),
-      child: Column(children: [
-        Pic(won ? Img.owlCelebrate : Img.owlThink, size: 140),
-        _title(context, Text(tie ? 'A draw' : (won ? 'You win!' : 'Defeat'), style: AppText.display(color: p.ink)), won),
-        const SizedBox(height: 4),
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          CountUp(to: s.myScore, delay: const Duration(milliseconds: 350), duration: const Duration(milliseconds: 800), builder: (_, v) => Text('$v', style: AppText.heading(30, color: won ? AppColors.mintTextDark : p.muted))),
-          Text('  :  ', style: AppText.heading(30, color: won ? AppColors.mintTextDark : p.muted)),
-          CountUp(to: s.oppScore, delay: const Duration(milliseconds: 350), duration: const Duration(milliseconds: 800), builder: (_, v) => Text('$v', style: AppText.heading(30, color: won ? AppColors.mintTextDark : p.muted))),
-        ]),
-        const SizedBox(height: 4),
-        _later(
-          context,
-          1250,
-          Text(
-            !s.online
-                ? 'Practice match · no XP, no ranking'
-                : (s.earnedXp > 0 || s.earnedCoins > 0 ? '+${s.earnedXp} XP${s.earnedCoins > 0 ? ' · +${s.earnedCoins} coins' : ''}' : 'Ranked match'),
-            style: AppText.heading(14, color: p.primary),
-          ),
-        ),
-        const SizedBox(height: 20),
-        GroupCard(children: [
-          for (final (i, r) in s.results.indexed)
-            _later(
-              context,
-              1350 + i * 110,
-              ListRow(
-              leading: Container(width: 30, height: 30, alignment: Alignment.center, decoration: BoxDecoration(color: r.meCorrect == true ? AppColors.mint : AppColors.wrong, shape: BoxShape.circle), child: Sym(r.meCorrect == true ? 'check' : 'close', size: 18, color: Colors.white)),
-              title: 'Round ${i + 1}',
-              subtitle: c.question(r.questionId)?.topic,
-              trailingText: '${r.me} : ${r.opp}',
-              chevron: false,
-            ),
-            ),
-        ]),
-      ]),
-    );
-  }
-
-  /// Title lands like a gavel strike on a win; fades in otherwise.
-  Widget _title(BuildContext context, Widget w, bool won) {
-    if (reducedMotion(context)) return w;
-    if (!won) return w.animate().fadeIn(duration: 350.ms);
-    return w.animate().fadeIn(duration: 160.ms).scale(begin: const Offset(1.35, 1.35), end: const Offset(1, 1), duration: 340.ms, curve: Curves.easeOutCubic);
-  }
-
-  Widget _later(BuildContext context, int ms, Widget w) {
-    if (reducedMotion(context)) return w;
-    return w.animate(delay: Duration(milliseconds: ms)).fadeIn(duration: 280.ms).slideY(begin: 0.2, end: 0, curve: Curves.easeOutCubic);
   }
 }

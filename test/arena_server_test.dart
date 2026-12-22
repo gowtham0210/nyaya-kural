@@ -184,6 +184,33 @@ void main() {
   });
 
   group('online battles', () {
+    test('lists who is waiting, and playing one of them joins exactly that battle', () async {
+      openBattles = [{'id': 'b-1', 'topicLabel': 'Mixed', 'creator': {'name': 'Asha', 'city': 'Pune'}}];
+      final c = await boot();
+      addTearDown(c.dispose);
+      final api = c.read(battleProvider.notifier).api;
+      final list = await api.openBattles(null);
+      expect(list!.single['creator']['name'], 'Asha');
+      expect(calls.where((r) => r.url.path.endsWith('/battles') && r.method == 'GET').last.url.query, 'limit=20', reason: 'no topic filter: everyone who is waiting');
+      await c.read(battleProvider.notifier).joinOpen(list.single);
+      final s = c.read(battleProvider)!;
+      expect(s.phase, BattlePhase.found);
+      expect(s.online, isTrue);
+      expect(calls.any((r) => r.url.path == '/api/v1/battles/b-1/join' || r.url.path.endsWith('/battles/b-1/join')), isTrue);
+      expect(calls.any((r) => r.url.path.endsWith('/battles') && r.method == 'POST'), isFalse, reason: 'it must not open a battle of its own');
+    });
+
+    test('an opponent who has just left: a clear message, nothing broken', () async {
+      openBattles = [{'id': 'b-1', 'topicLabel': 'Mixed', 'creator': {'name': 'Asha', 'city': 'Pune'}}];
+      joinFails = true;
+      final c = await boot();
+      addTearDown(c.dispose);
+      await c.read(battleProvider.notifier).joinOpen(openBattles.first as Map<String, dynamic>);
+      final s = c.read(battleProvider)!;
+      expect(s.notice, contains('no longer waiting'));
+      expect(s.phase, BattlePhase.lobby);
+    });
+
     test('joins an open battle, plays server-scored rounds, hides the opponent score, and shows the backend result', () async {
       openBattles = [{'id': 'b-1'}];
       final c = await boot();
@@ -231,20 +258,26 @@ void main() {
       expect(jsonDecode(calls.firstWhere((r) => r.method == 'POST' && r.url.path == '/api/v1/battles').body), {'topic': 'constitution', 'visibility': 'public'});
     });
 
-    test('nobody joins: the open battle is cancelled and the learner is offered practice', () async {
+    test('nobody joins: the open battle is cancelled and the learner plays Owl Bot', () async {
       final c = await boot();
       addTearDown(c.dispose);
       c.read(battleProvider.notifier).maxSearchPolls = 3;
       await c.read(battleProvider.notifier).findOnline('Mixed');
-      expect(c.read(battleProvider)!.notice, contains('practice'));
+      final s = c.read(battleProvider)!;
+      expect(s.bot, isTrue);
+      expect(s.online, isFalse);
+      expect(s.opponent.name, isNot('Owl Bot'));
+      expect(s.opponent.name, isNotEmpty);
+      expect(s.questionIds.length, BattleState.rounds);
+      expect(s.notice, isNull);
       expect(calls.any((r) => r.url.path.endsWith('/b-new/cancel')), isTrue);
     });
 
-    test('a guest account is told to create an account; offline says so', () async {
+    test('a guest account gets the same opponent screen with no notice; offline says so', () async {
       accountRequired = true;
       var c = await boot();
       await c.read(battleProvider.notifier).findOnline('Mixed');
-      expect(c.read(battleProvider)!.notice, contains('Create an account'));
+      expect(c.read(battleProvider)!.notice, isNull);
       c.dispose();
       accountRequired = false;
       c = await boot();

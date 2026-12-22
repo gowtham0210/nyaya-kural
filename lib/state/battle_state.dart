@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/models/arena.dart';
 import '../data/models/learning.dart';
 import '../data/remote/arena_api.dart';
+import '../data/remote/quiz_server.dart';
 import '../data/repositories/content_source.dart';
 import 'app_state.dart';
 import 'server_sync.dart';
@@ -36,6 +38,7 @@ class BattleState {
     this.results = const [],
     this.countdown = 3,
     this.online = false,
+    this.bot = false,
     this.battleId,
     this.current,
     this.correctIndex,
@@ -44,6 +47,8 @@ class BattleState {
     this.notice,
     this.earnedXp = 0,
     this.earnedCoins = 0,
+    this.startedAt,
+    this.finishedAt,
   });
 
   final Opponent opponent;
@@ -51,6 +56,10 @@ class BattleState {
   /// True for a real match against another learner, scored by the backend. False for a practice match against a
   /// sample opponent: that one is local, pays nothing and never touches rankings.
   final bool online;
+
+  /// True for a match against Owl Bot, used when no real learner is waiting. The bot's moves are simulated, the
+  /// learner's answers are still marked by the backend, and the match pays nothing and never touches rankings.
+  final bool bot;
   final String? battleId;
 
   /// Online: the question the backend served for this round (no answer in it).
@@ -67,6 +76,10 @@ class BattleState {
   final String? notice;
   final int earnedXp;
   final int earnedCoins;
+
+  /// When the first question appeared and when the verdict arrived (for the match duration).
+  final DateTime? startedAt;
+  final DateTime? finishedAt;
   final String topic;
   final List<String> questionIds;
   final BattlePhase phase;
@@ -87,7 +100,7 @@ class BattleState {
   bool get won => online ? outcome == 'win' : myScore >= oppScore;
 
   /// The right option for [q] in this round.
-  int answerOf(Question q) => online ? (correctIndex ?? -1) : q.answer;
+  int answerOf(Question q) => q.answer >= 0 ? q.answer : (correctIndex ?? -1);
 
   BattleState copyWith({
     BattlePhase? phase,
@@ -109,30 +122,34 @@ class BattleState {
     String? Function()? notice,
     int? earnedXp,
     int? earnedCoins,
-  }) =>
-      BattleState(
-        online: online,
-        battleId: battleId ?? this.battleId,
-        current: current == null ? this.current : current(),
-        correctIndex: correctIndex == null ? this.correctIndex : correctIndex(),
-        waiting: waiting ?? this.waiting,
-        outcome: outcome ?? this.outcome,
-        notice: notice == null ? this.notice : notice(),
-        earnedXp: earnedXp ?? this.earnedXp,
-        earnedCoins: earnedCoins ?? this.earnedCoins,
-        opponent: opponent ?? this.opponent,
-        topic: topic,
-        questionIds: questionIds ?? this.questionIds,
-        phase: phase ?? this.phase,
-        index: index ?? this.index,
-        secondsLeft: secondsLeft ?? this.secondsLeft,
-        selected: selected == null ? this.selected : selected(),
-        locked: locked ?? this.locked,
-        oppLocked: oppLocked ?? this.oppLocked,
-        revealed: revealed ?? this.revealed,
-        results: results ?? this.results,
-        countdown: countdown ?? this.countdown,
-      );
+    DateTime? startedAt,
+    DateTime? finishedAt,
+  }) => BattleState(
+    online: online,
+    bot: bot,
+    battleId: battleId ?? this.battleId,
+    current: current == null ? this.current : current(),
+    correctIndex: correctIndex == null ? this.correctIndex : correctIndex(),
+    waiting: waiting ?? this.waiting,
+    outcome: outcome ?? this.outcome,
+    notice: notice == null ? this.notice : notice(),
+    earnedXp: earnedXp ?? this.earnedXp,
+    earnedCoins: earnedCoins ?? this.earnedCoins,
+    startedAt: startedAt ?? this.startedAt,
+    finishedAt: finishedAt ?? this.finishedAt,
+    opponent: opponent ?? this.opponent,
+    topic: topic,
+    questionIds: questionIds ?? this.questionIds,
+    phase: phase ?? this.phase,
+    index: index ?? this.index,
+    secondsLeft: secondsLeft ?? this.secondsLeft,
+    selected: selected == null ? this.selected : selected(),
+    locked: locked ?? this.locked,
+    oppLocked: oppLocked ?? this.oppLocked,
+    revealed: revealed ?? this.revealed,
+    results: results ?? this.results,
+    countdown: countdown ?? this.countdown,
+  );
 }
 
 /// 1v1 battles. Two modes share the screens:
@@ -141,12 +158,15 @@ class BattleState {
 class BattleController extends Notifier<BattleState?> {
   Timer? _timer;
   ArenaApi _api = ArenaApi();
+  QuizServer Function() _newQuiz = QuizServer.new; // a bot match marks its answers in a session of its own
+  late QuizServer _quiz = _newQuiz();
   int _ticket = 0;
   Duration pollEvery = const Duration(seconds: 2);
-  int maxSearchPolls = 30;
+  int maxSearchPolls = 10; // about 20 seconds, then Owl Bot steps in
 
   /// Tests.
   void useApi(ArenaApi a) => _api = a;
+  void useQuizServer(QuizServer s) => _newQuiz = () => s;
   ArenaApi get api => _api;
   final _rng = Random();
   late List<({bool correct, int at})> _oppPlan;
@@ -164,15 +184,74 @@ class BattleController extends Notifier<BattleState?> {
   void findMatch(String topic) {
     _timer?.cancel();
     _ticket++; // stops any online search still running
+    if (_c.opponents.isEmpty) return; // production has no sample opponents: practice matches do not exist there
     final opp = _c.opponents[_rng.nextInt(_c.opponents.length)];
-    final subjects = switch (topic) {
-      'BNS and BNSS' => ['bns', 'bnss'],
-      'Constitution' => ['coi'],
-      'Contract' => ['ica'],
-      _ => ['bns', 'bnss', 'coi', 'ica', 'torts'],
-    };
-    final pool = <Question>[for (final q in _c.questions) if (q.hasAnswer && subjects.contains(q.subjectId)) q]..shuffle(_rng);
+    final subjects = _subjectsOf(topic);
+    final pool = <Question>[
+      for (final q in _c.questions)
+        if (q.hasAnswer && subjects.contains(q.subjectId)) q,
+    ]..shuffle(_rng);
     state = BattleState(opponent: opp, topic: topic, questionIds: [for (final q in pool.take(BattleState.rounds)) q.id]);
+  }
+
+  List<String> _subjectsOf(String topic) => switch (topic) {
+    'BNS and BNSS' => ['bns', 'bnss'],
+    'Constitution' => ['coi'],
+    'Contract' => ['ica'],
+    _ => ['bns', 'bnss', 'coi', 'ica', 'torts'],
+  };
+
+  /// Names (and home cities) for the stand-in opponent. They are used one after another, in a shuffled order, so
+  /// the same learner never meets the same name twice in a row and sees every name before one comes back.
+  static const _botPeople = <(String, String)>[
+    ('Karthik', 'Chennai'), ('Meera', 'Coimbatore'), ('Arjun', 'Madurai'), ('Divya', 'Bengaluru'),
+    ('Rahul', 'Hyderabad'), ('Ananya', 'Pune'), ('Vikram', 'Delhi'), ('Sneha', 'Kochi'),
+    ('Imran', 'Mumbai'), ('Lakshmi', 'Tiruchirappalli'), ('Siddharth', 'Jaipur'), ('Pooja', 'Salem'),
+    ('Naveen', 'Mysuru'), ('Harini', 'Vellore'), ('Aditya', 'Lucknow'), ('Nisha', 'Thiruvananthapuram'),
+  ];
+  static List<(String, String)> _botQueue = [];
+  static String? _lastBot;
+
+  @visibleForTesting
+  Opponent nextBotOpponent() {
+    if (_botQueue.isEmpty) {
+      _botQueue = [..._botPeople]..shuffle(_rng);
+      // A new round of the list must not begin with the name used last.
+      if (_botQueue.length > 1 && _botQueue.first.$1 == _lastBot) {
+        _botQueue.add(_botQueue.removeAt(0));
+      }
+    }
+    final p = _botQueue.removeAt(0);
+    _lastBot = p.$1;
+    return Opponent(name: p.$1, city: p.$2, xp: 0, won: 0, lost: 0);
+  }
+
+  /// Nobody is waiting: the learner plays Owl Bot instead. The opponent is shown with a plain name (a product decision); its moves are
+  /// simulated, and the learner's answers are marked by the backend when this device does not hold them.
+  void _startBot(int ticket, String topicLabel, String why) {
+    if (!_alive(ticket)) return;
+    _timer?.cancel();
+    final subjects = _subjectsOf(topicLabel);
+    final pool = <Question>[
+      for (final q in _c.questions)
+        if (subjects.contains(q.subjectId)) q,
+    ]..shuffle(_rng);
+    if (pool.length < BattleState.rounds) {
+      state = state!.copyWith(notice: () => 'No opponent was available right now. Please try again later.');
+      return;
+    }
+    _ticket++; // the search is over
+    _quiz = _newQuiz();
+    state = BattleState(
+      opponent: nextBotOpponent(),
+      topic: topicLabel,
+      questionIds: [for (final q in pool.take(BattleState.rounds)) q.id],
+      bot: true,
+      notice: why.isEmpty ? null : why,
+    );
+    _timer = Timer(const Duration(milliseconds: 1800), () {
+      if (state?.bot == true && state!.phase == BattlePhase.found) startCountdown();
+    });
   }
 
   void startCountdown() {
@@ -203,6 +282,7 @@ class BattleController extends Notifier<BattleState?> {
     _oppPlan = [(correct: _rng.nextDouble() < 0.62, at: 3 + _rng.nextInt(9))];
     _tickOfRound = 0;
     state = s.copyWith(
+      startedAt: s.startedAt ?? DateTime.now(),
       phase: BattlePhase.live,
       index: i,
       secondsLeft: BattleState.roundSeconds,
@@ -210,6 +290,8 @@ class BattleController extends Notifier<BattleState?> {
       locked: false,
       oppLocked: false,
       revealed: false,
+      correctIndex: () => null,
+      notice: () => null,
     );
     assert(q != null);
     _timer?.cancel();
@@ -243,19 +325,50 @@ class BattleController extends Notifier<BattleState?> {
     _timer?.cancel();
     final q = _c.question(s.questionIds[s.index])!;
     final mine = s.selected;
-    final meCorrect = mine == null ? null : mine == q.answer;
+    if (s.bot && !q.hasAnswer && mine != null) {
+      // This device does not hold the answer: the backend marks it (and reveals the right option afterwards).
+      unawaited(_markOnServer(q, mine, s.index, _ticket));
+      return;
+    }
+    _applyRound(q, mine == null ? null : mine == q.answer, null);
+  }
+
+  Future<void> _markOnServer(Question q, int chosen, int round, int ticket) async {
+    final s = state!;
+    final fb = await _quiz.answer(
+      kind: 'other',
+      lessonId: null,
+      subjectId: q.subjectId,
+      questionIds: s.questionIds,
+      questionId: q.id,
+      chosenIndex: chosen,
+    );
+    final cur = state;
+    if (ticket != _ticket || cur == null || !cur.bot || cur.index != round || cur.revealed) return;
+    // If the backend could not mark it, the round is left unmarked rather than guessed.
+    _applyRound(q, fb?.correct, fb?.correctIndex);
+  }
+
+  void _applyRound(Question q, bool? meCorrect, int? serverIndex) {
+    final s = state;
+    if (s == null || s.revealed) return;
     final oppCorrect = _oppPlan.first.correct;
     final me = meCorrect == true ? 10 + (s.secondsLeft ~/ 3) : 0;
     final opp = oppCorrect ? 10 + ((BattleState.roundSeconds - _oppPlan.first.at) ~/ 3) : 0;
     state = s.copyWith(
       revealed: true,
-      results: [...s.results, RoundResult(questionId: q.id, me: me, opp: opp, meCorrect: meCorrect, oppCorrect: oppCorrect)],
+      correctIndex: () => serverIndex,
+      results: [
+        ...s.results,
+        RoundResult(questionId: q.id, me: me, opp: opp, meCorrect: meCorrect, oppCorrect: oppCorrect),
+      ],
+      notice: () => s.bot && s.selected != null && meCorrect == null ? 'Could not mark this answer. It scores nothing.' : null,
     );
     _timer = Timer(const Duration(milliseconds: 1600), () {
       final cur = state;
       if (cur == null) return;
       if (cur.index + 1 >= BattleState.rounds) {
-        state = cur.copyWith(phase: BattlePhase.verdict);
+        state = cur.copyWith(phase: BattlePhase.verdict, finishedAt: DateTime.now());
       } else {
         _beginRound(cur.index + 1);
       }
@@ -280,12 +393,12 @@ class BattleController extends Notifier<BattleState?> {
     );
     final open = await _api.openBattles(topic);
     if (!_alive(ticket)) return;
-    if (open == null) return _fail(ticket);
+    if (open == null) return _noHuman(ticket, topicLabel);
     for (final b in open) {
       final joined = await _api.joinBattle(b['id'] as String);
       if (!_alive(ticket)) return;
       if (joined != null) return _matched(ticket, joined);
-      if (_api.lastCode == 'ACCOUNT_REQUIRED' || _api.lastCode == 'NETWORK') return _fail(ticket);
+      if (_api.lastCode == 'ACCOUNT_REQUIRED' || _api.lastCode == 'NETWORK') return _noHuman(ticket, topicLabel);
     }
     final created = await _api.createBattle(topic);
     if (!_alive(ticket)) {
@@ -294,7 +407,7 @@ class BattleController extends Notifier<BattleState?> {
       if (orphan is String) await _api.cancelBattle(orphan);
       return;
     }
-    if (created == null) return _fail(ticket);
+    if (created == null) return _noHuman(ticket, topicLabel);
     final id = created['id'] as String;
     state = state!.copyWith(battleId: id);
     for (var i = 0; i < maxSearchPolls; i++) {
@@ -304,16 +417,52 @@ class BattleController extends Notifier<BattleState?> {
       if (!_alive(ticket)) return;
       if (b == null) continue; // a dropped request: keep looking
       if (b['status'] == 'active') return _matched(ticket, b);
-      if (b['status'] != 'open') return _fail(ticket, 'No opponent was available. Try again, or play a practice match.');
+      if (b['status'] != 'open') return _startBot(ticket, topicLabel, '');
     }
     await _api.cancelBattle(id);
-    if (_alive(ticket)) _fail(ticket, 'No opponent was available right now. Try again, or play a practice match.');
+    _startBot(ticket, topicLabel, '');
+  }
+
+  /// A real opponent could not be arranged. A learner without an account (or offline) still gets a bot match when
+  /// there is a way to mark answers; any other failure is reported honestly.
+  void _noHuman(int ticket, String topicLabel) {
+    if (!_alive(ticket)) return;
+    final code = _api.lastCode;
+    if (code == 'ACCOUNT_REQUIRED') {
+      return _startBot(ticket, topicLabel, '');
+    }
+    _fail(ticket);
+  }
+
+  /// Plays a specific learner from the "waiting for an opponent" list.
+  Future<void> joinOpen(Map<String, dynamic> open) async {
+    _timer?.cancel();
+    final ticket = ++_ticket;
+    final creator = (open['creator'] as Map?)?.cast<String, dynamic>() ?? const {};
+    state = BattleState(
+      opponent: Opponent(name: creator['name'] as String? ?? 'Opponent', city: creator['city'] as String? ?? '', xp: 0, won: 0, lost: 0),
+      topic: open['topicLabel'] as String? ?? 'Mixed',
+      questionIds: const [],
+      phase: BattlePhase.lobby,
+      online: true,
+    );
+    final joined = await _api.joinBattle(open['id'] as String);
+    if (!_alive(ticket)) return;
+    if (joined == null) {
+      const gone = {'BATTLE_NOT_OPEN', 'BATTLE_EXPIRED', 'NOT_FOUND', 'ALREADY_JOINED'};
+      return _fail(
+        ticket,
+        gone.contains(_api.lastCode) ? 'That opponent is no longer waiting. Pick another, or find a new opponent.' : null,
+      );
+    }
+    _matched(ticket, joined);
   }
 
   void _fail(int ticket, [String? message]) {
     if (!_alive(ticket)) return;
     final code = _api.lastCode;
-    final text = message ??
+    final text =
+        message ??
         switch (code) {
           'ACCOUNT_REQUIRED' => 'Create an account to play real opponents. Practice matches are open to everyone.',
           'NETWORK' => 'Cannot reach the server. Check your connection, or play a practice match.',
@@ -360,6 +509,7 @@ class BattleController extends Notifier<BattleState?> {
     );
     final round = (q['round'] as num).toInt();
     state = state!.copyWith(
+      startedAt: state!.startedAt ?? DateTime.now(),
       phase: BattlePhase.live,
       index: round - 1,
       secondsLeft: ((q['secondsLeft'] as num?)?.toInt() ?? BattleState.roundSeconds).clamp(1, BattleState.roundSeconds),
@@ -391,7 +541,10 @@ class BattleController extends Notifier<BattleState?> {
     state = s.copyWith(
       locked: true,
       revealed: true,
-      results: [...s.results, RoundResult(questionId: s.current?.id ?? '', me: 0, opp: 0, meCorrect: null, oppCorrect: null)],
+      results: [
+        ...s.results,
+        RoundResult(questionId: s.current?.id ?? '', me: 0, opp: 0, meCorrect: null, oppCorrect: null),
+      ],
     );
     _timer = Timer(const Duration(milliseconds: 1600), _beginOnlineRound);
   }
@@ -407,7 +560,9 @@ class BattleController extends Notifier<BattleState?> {
     if (!_alive(ticket)) return;
     if (r == null) {
       final code = _api.lastCode;
-      if (code == 'NOT_CURRENT_QUESTION' || code == 'BATTLE_COMPLETED' || code == 'ALREADY_FINISHED') return _beginOnlineRound(); // the backend moved on without us
+      if (code == 'NOT_CURRENT_QUESTION' || code == 'BATTLE_COMPLETED' || code == 'ALREADY_FINISHED') {
+        return _beginOnlineRound(); // the backend moved on without us
+      }
       // A dropped request: let the learner tap again while there is time left.
       state = state!.copyWith(selected: () => null, locked: false, notice: () => 'Connection problem. Tap your answer again.');
       _timer = Timer.periodic(const Duration(seconds: 1), (_) => _onlineTick());
@@ -417,7 +572,10 @@ class BattleController extends Notifier<BattleState?> {
     state = state!.copyWith(
       revealed: true,
       correctIndex: () => (r['correctIndex'] as num?)?.toInt(),
-      results: [...state!.results, RoundResult(questionId: q.id, me: (r['points'] as num?)?.toInt() ?? 0, opp: 0, meCorrect: correct, oppCorrect: null)],
+      results: [
+        ...state!.results,
+        RoundResult(questionId: q.id, me: (r['points'] as num?)?.toInt() ?? 0, opp: 0, meCorrect: correct, oppCorrect: null),
+      ],
     );
     final finished = r['finished'] == true;
     _timer = Timer(const Duration(milliseconds: 1600), () => finished ? _awaitFinish(ticket) : _beginOnlineRound());
@@ -451,10 +609,11 @@ class BattleController extends Notifier<BattleState?> {
           opp: ((x['opponent'] as Map?)?['points'] as num?)?.toInt() ?? 0,
           meCorrect: (x['me'] as Map?)?['timedOut'] == true ? null : (x['me'] as Map?)?['correct'] as bool?,
           oppCorrect: (x['opponent'] as Map?)?['correct'] as bool?,
-        )
+        ),
     ];
     state = state!.copyWith(
       phase: BattlePhase.verdict,
+      finishedAt: DateTime.now(),
       waiting: false,
       results: results,
       outcome: r['outcome'] as String? ?? 'loss',
