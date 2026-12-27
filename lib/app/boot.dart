@@ -8,6 +8,7 @@ import '../data/repositories/backend_content_source.dart';
 import '../data/repositories/content_source.dart';
 import '../state/app_state.dart';
 import 'app.dart';
+import 'reminder_sync.dart';
 
 /// Loads the content, then starts the app.
 ///
@@ -50,7 +51,7 @@ class _BootState extends State<NyayaBoot> {
     if (c != null) {
       return ProviderScope(
         overrides: [prefsProvider.overrideWithValue(widget.prefs), contentProvider.overrideWithValue(c)],
-        child: const LearnerSync(child: NyayaKuralApp()),
+        child: const LearnerSync(child: ReminderSync(child: NyayaKuralApp())),
       );
     }
     return MaterialApp(

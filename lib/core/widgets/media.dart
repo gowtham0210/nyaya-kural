@@ -31,8 +31,10 @@ class Pic extends StatelessWidget {
 
 /// Circle with the user's initial.
 class Avatar extends StatelessWidget {
-  const Avatar(this.name, {super.key, this.size = 40, this.color, this.fg, this.ring = false});
+  const Avatar(this.name, {super.key, this.size = 40, this.color, this.fg, this.ring = false, this.imageUrl = ''});
 
+  /// The full address of the person's saved profile picture. Empty (or a picture that fails to load) shows the initial.
+  final String imageUrl;
   final String name;
   final double size;
   final Color? color;
@@ -43,16 +45,31 @@ class Avatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.p;
     final initial = name.isEmpty ? '?' : name.characters.first.toUpperCase();
+    final letter = Text(initial, style: AppText.heading(size * 0.4, w: FontWeight.w800, color: fg ?? p.primaryText));
     return Container(
       width: size,
       height: size,
       alignment: Alignment.center,
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: color ?? p.primaryTint,
         border: ring ? Border.all(color: AppColors.yellow, width: 2.5) : null,
       ),
-      child: Text(initial, style: AppText.heading(size * 0.4, w: FontWeight.w800, color: fg ?? p.primaryText)),
+      child: imageUrl.isEmpty
+          ? letter
+          : Image.network(
+              imageUrl,
+              key: const Key('avatar-image'),
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              excludeFromSemantics: true,
+              // The picture is a bonus: while it loads, or if it cannot be loaded, the initial stays.
+              loadingBuilder: (_, child, progress) => progress == null ? child : letter,
+              errorBuilder: (_, _, _) => letter,
+            ),
     );
   }
 }

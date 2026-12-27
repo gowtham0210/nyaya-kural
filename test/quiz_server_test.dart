@@ -67,7 +67,6 @@ void main() {
     final q = stripped(content.questions.first);
     final c = container(withStripped([q]), prefs);
     addTearDown(c.dispose);
-    final before = c.read(progressProvider).mistakes.length;
     final ctl = c.read(quizProvider.notifier)..start(cfg([q.id]));
     ctl.useServer(QuizServer(auth: auth));
     final s0 = c.read(quizProvider)!;
@@ -83,7 +82,7 @@ void main() {
     final body = jsonDecode(calls.firstWhere((r) => r.url.path.endsWith('/quiz-sessions')).body) as Map;
     expect(body['kind'], 'subject');
     expect(body['questionIds'], [q.id]);
-    expect(c.read(progressProvider).mistakes.length, before, reason: 'a question the device cannot show is not added to the notebook');
+    expect(c.read(progressProvider).mistakes.any((m) => m.questionId == q.id && m.status == 'needsWork'), isTrue, reason: 'a wrong answer the backend marked is saved in the notebook too');
   });
 
   test('when the backend cannot be reached the answer is not scored and the learner may retry', () async {

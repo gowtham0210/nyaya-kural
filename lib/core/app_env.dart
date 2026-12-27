@@ -11,11 +11,20 @@ class AppEnv {
   /// unless you ask for it: `flutter run --dart-define=NO_DEMO_DATA=true`.
   static const bool noDemoData = kReleaseMode || bool.fromEnvironment('NO_DEMO_DATA');
 
-  /// Internal preview of "Nyaya Kural - Legal FAQs", which shows what the CMS published (read from the backend; there is no
-  /// bundled sample content). Off by default.
+  /// "Nyaya Kural - Legal FAQs", which shows what the CMS published (read from the backend; there is no bundled sample
+  /// content). Off unless the build asks for it, in any mode:
   ///
-  /// Switch it on for development only: `flutter run --dart-define=LEGAL_FAQ_PREVIEW_ENABLED=true`.
-  /// A release build can never turn it on, even if the flag is passed: `kReleaseMode` is a compile-time constant, so the
-  /// screen, its route and its entry point are removed from a release build by the compiler.
-  static const bool legalFaqPreview = !kReleaseMode && bool.fromEnvironment('LEGAL_FAQ_PREVIEW_ENABLED');
+  ///   flutter run --dart-define=LEGAL_FAQ_PREVIEW_ENABLED=true
+  ///   flutter build apk --release --dart-define=LEGAL_FAQ_PREVIEW_ENABLED=true
+  ///
+  /// Without the flag the screen, its route and its Home card are left out of the build. Pass the flag to ship it.
+  static const bool legalFaqPreview = bool.fromEnvironment('LEGAL_FAQ_PREVIEW_ENABLED');
+
+  /// The official download link added to shared judgments ("Download the app: ..."). The project has no verified store
+  /// listing to read it from, so it is supplied by the build and nothing is invented:
+  ///
+  ///   flutter build apk --release --dart-define=APP_DOWNLOAD_URL=https://play.google.com/store/apps/details?id=...
+  ///
+  /// Empty (or not an https link) leaves the "Download the app" line out of the shared message.
+  static const String appDownloadUrl = String.fromEnvironment('APP_DOWNLOAD_URL');
 }

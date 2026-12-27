@@ -12,6 +12,7 @@ import '../../core/widgets/media.dart';
 import '../../core/widgets/pressable.dart';
 import '../../core/widgets/sym.dart';
 import '../../data/models/learning.dart';
+import '../faq/faq_models.dart' show LegalFaq;
 import '../../state/chat_state.dart';
 import '../quiz/quiz_plans.dart';
 import '../../state/app_state.dart';
@@ -204,21 +205,36 @@ class RoundIconButtonSmall extends StatelessWidget {
       );
 }
 
-/// Input row with mic and send.
+/// Text input row with a send button. (Voice input is not implemented, so there is no microphone.)
 class ChatInput extends ConsumerStatefulWidget {
-  const ChatInput({super.key, this.hint = 'Ask a follow-up'});
+  const ChatInput({super.key, this.hint = 'Ask a follow-up', this.initialText = '', this.autofocus = false});
   final String hint;
+
+  /// Text already in the box when it first appears (the learner can edit it; it is never sent for them).
+  final String initialText;
+
+  /// Opens the keyboard with the cursor in the box.
+  final bool autofocus;
 
   @override
   ConsumerState<ChatInput> createState() => _ChatInputState();
 }
 
 class _ChatInputState extends ConsumerState<ChatInput> {
-  final ctrl = TextEditingController();
+  late final ctrl = TextEditingController(text: widget.initialText)..selection = TextSelection.collapsed(offset: widget.initialText.length);
+  final focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    // Once the screen is on show, put the cursor in the box so the keyboard opens (autofocus alone can miss during the page transition).
+    if (widget.autofocus) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? focus.requestFocus() : null);
+  }
 
   @override
   void dispose() {
     ctrl.dispose();
+    focus.dispose();
     super.dispose();
   }
 
@@ -241,17 +257,25 @@ class _ChatInputState extends ConsumerState<ChatInput> {
           child: Text('Senior can make mistakes. Check the sources. Not legal advice.', textAlign: TextAlign.center, style: AppText.caption(color: p.muted, w: FontWeight.w500)),
         ),
         Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Expanded(
               child: Container(
-                height: 52,
-                padding: const EdgeInsets.only(left: 16, right: 4),
-                decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(999), border: Border.all(color: p.border, width: 1.5)),
+                // One line high when empty or short; grows with the text (up to 6 lines, then it scrolls) so a long question is fully visible.
+                constraints: const BoxConstraints(minHeight: 52),
+                padding: const EdgeInsets.only(left: 18, right: 14, top: 8, bottom: 8),
+                alignment: Alignment.centerLeft,
+                decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(26), border: Border.all(color: p.border, width: 1.5)),
                 child: Row(
                   children: [
                     Expanded(
                       child: TextField(
                         controller: ctrl,
+                        focusNode: focus,
+                        autofocus: widget.autofocus,
+                        minLines: 1,
+                        maxLines: 6,
+                        keyboardType: TextInputType.multiline,
                         textInputAction: TextInputAction.send,
                         onChanged: (_) => setState(() {}),
                         onSubmitted: (_) => _send(),
@@ -260,7 +284,6 @@ class _ChatInputState extends ConsumerState<ChatInput> {
                         decoration: InputDecoration(border: InputBorder.none, isDense: true, hintText: widget.hint, hintStyle: AppText.body(15, color: p.iconMuted)),
                       ),
                     ),
-                    RoundIconButton('mic', label: 'Voice input', color: p.primary, onTap: () => showToast(context, 'Voice input is not available in this build', icon: 'mic')),
                   ],
                 ),
               ),
@@ -283,10 +306,17 @@ class _ChatInputState extends ConsumerState<ChatInput> {
   }
 }
 
+/// What is put in the box when Ask Senior is opened from a Legal FAQ: its own question plus a short instruction,
+/// e.g. "What is Zero FIR? Elaborate this briefly."
+String faqAskPrompt(LegalFaq f) => '${f.question.trim()} Elaborate this briefly.';
+
 /// Full-screen Ask Senior.
 class AskSeniorScreen extends ConsumerStatefulWidget {
-  const AskSeniorScreen({super.key, this.initial});
+  const AskSeniorScreen({super.key, this.initial, this.faq});
   final String? initial;
+
+  /// Opened from a Legal FAQ: its question goes into the input box, ready to edit and send. It is not sent for the learner.
+  final LegalFaq? faq;
 
   @override
   ConsumerState<AskSeniorScreen> createState() => _AskSeniorState();
@@ -298,7 +328,11 @@ class _AskSeniorState extends ConsumerState<AskSeniorScreen> {
     super.initState();
     Future.microtask(() {
       ref.read(chatProvider.notifier).reset();
-      if (widget.initial != null) ref.read(chatProvider.notifier).send(widget.initial!);
+      if (widget.faq != null) {
+        ref.read(chatProvider.notifier).startFaq(widget.faq!);
+      } else if (widget.initial != null) {
+        ref.read(chatProvider.notifier).send(widget.initial!);
+      }
     });
   }
 
@@ -333,7 +367,7 @@ class _AskSeniorState extends ConsumerState<AskSeniorScreen> {
             Container(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
               decoration: BoxDecoration(color: p.bg, border: Border(top: BorderSide(color: p.divider))),
-              child: const ChatInput(hint: 'Ask about a section, Article or case'),
+              child: ChatInput(hint: 'Ask about a section, Article or case', initialText: widget.faq == null ? '' : faqAskPrompt(widget.faq!), autofocus: widget.faq != null),
             ),
           ],
         ),

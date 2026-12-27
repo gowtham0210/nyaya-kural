@@ -7,7 +7,7 @@ void main() {
   });
 
   test('debug defaults to the local backend', () {
-    expect(ApiConfig.resolve('', release: false), 'http://localhost:5000/api/v1');
+    expect(ApiConfig.resolve('', release: false), ApiConfig.developmentUrl);
   });
 
   test('an explicit https address is used, without a trailing slash', () {

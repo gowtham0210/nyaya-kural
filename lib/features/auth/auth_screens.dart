@@ -11,7 +11,6 @@ import '../../core/constants/assets.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/widgets/buttons.dart';
-import '../../core/widgets/effects.dart';
 import '../../core/widgets/feedback.dart';
 import '../../core/widgets/media.dart';
 import '../../core/widgets/pressable.dart';
@@ -19,6 +18,22 @@ import '../../core/widgets/scaffolds.dart';
 import '../../core/widgets/sym.dart';
 import '../../data/remote/backend_auth.dart';
 import '../../state/app_state.dart';
+import 'password_rules.dart';
+
+/// The rules for a new password, shown under the field (not inside it, where they would be cut off).
+class _PasswordRules extends StatelessWidget {
+  const _PasswordRules();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    key: const ValueKey('password-rules'),
+    padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+    child: Text(
+      passwordRulesText,
+      style: AppText.small(color: context.p.muted, w: FontWeight.w400),
+    ),
+  );
+}
 
 final _emailRe = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 final _phoneRe = RegExp(r'^[6-9]\d{9}$');
@@ -66,7 +81,12 @@ class _AuthFrame extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(4, 8, 0, 0),
-                child: RoundIconButton('arrow_back', label: 'Back', color: p.ink, onTap: () => context.canPop() ? context.pop() : context.go(R.welcome)),
+                child: RoundIconButton(
+                  'arrow_back',
+                  label: 'Back',
+                  color: p.ink,
+                  onTap: () => context.canPop() ? context.pop() : context.go(R.welcome),
+                ),
               ),
             ),
             Expanded(
@@ -94,13 +114,18 @@ class _AuthFrame extends StatelessWidget {
 }
 
 Widget _orDivider(BuildContext context) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 16),
-      child: Row(children: [
-        Expanded(child: Divider(color: context.p.border)),
-        Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Text('or', style: AppText.caption(color: context.p.muted))),
-        Expanded(child: Divider(color: context.p.border)),
-      ]),
-    );
+  padding: const EdgeInsets.symmetric(vertical: 16),
+  child: Row(
+    children: [
+      Expanded(child: Divider(color: context.p.border)),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Text('or', style: AppText.caption(color: context.p.muted)),
+      ),
+      Expanded(child: Divider(color: context.p.border)),
+    ],
+  ),
+);
 
 /// After signing in, bring this device's profile in line with the account (new device, or edits made elsewhere).
 Future<void> _pullProfile(WidgetRef ref) async {
@@ -109,16 +134,6 @@ Future<void> _pullProfile(WidgetRef ref) async {
   if (r.status != 200 || d is! Map) return;
   // The server's profile replaces what is shown, empty fields included (nothing of the demo profile is kept).
   ref.read(userProvider.notifier).adoptServerProfile(d.cast<String, dynamic>());
-}
-
-/// Google sign-in is not connected to the backend yet, so in the production app it says so rather than pretending
-/// to sign anyone in.
-void _google(BuildContext context, WidgetRef ref) {
-  if (ref.read(noDemoDataProvider)) {
-    showToast(context, 'Google sign-in is not available yet. Use your email and password.', icon: 'info');
-    return;
-  }
-  _completeSignIn(context, ref);
 }
 
 void _completeSignIn(BuildContext context, WidgetRef ref) {
@@ -178,7 +193,15 @@ class _SignInState extends ConsumerState<SignInScreen> {
       title: 'Welcome back',
       subtitle: 'Sign in to keep your streak, XP and league place.',
       children: [
-        AppField(controller: id, label: 'Email or mobile number', hint: 'you@example.com', icon: 'mail', keyboard: TextInputType.emailAddress, error: idErr, textInputAction: TextInputAction.next),
+        AppField(
+          controller: id,
+          label: 'Email or mobile number',
+          hint: 'you@example.com',
+          icon: 'mail',
+          keyboard: TextInputType.emailAddress,
+          error: idErr,
+          textInputAction: TextInputAction.next,
+        ),
         const SizedBox(height: 14),
         AppField(
           controller: pw,
@@ -188,21 +211,34 @@ class _SignInState extends ConsumerState<SignInScreen> {
           obscure: hide,
           error: pwErr,
           onSubmitted: (_) => _submit(),
-          suffix: RoundIconButton(hide ? 'visibility' : 'visibility_off', label: hide ? 'Show password' : 'Hide password', size: 20, onTap: () => setState(() => hide = !hide)),
+          suffix: RoundIconButton(
+            hide ? 'visibility' : 'visibility_off',
+            label: hide ? 'Show password' : 'Hide password',
+            size: 20,
+            onTap: () => setState(() => hide = !hide),
+          ),
         ),
-        Align(alignment: Alignment.centerRight, child: TextLink('Forgot password?', onTap: () => context.push(R.forgot))),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextLink('Forgot password?', onTap: () => context.push(R.forgot)),
+        ),
         const SizedBox(height: 6),
         AppButton(busy ? 'Signing in…' : 'Sign in', onPressed: busy ? null : _submit),
         _orDivider(context),
-        AppButton('Continue with Google', kind: BtnKind.outline, height: 52, iconWidget: const GoogleG(size: 22), onPressed: () => _google(context, ref)),
         const SizedBox(height: 8),
-        AppButton('Sign in with OTP', kind: BtnKind.outline, height: 52, icon: 'sms', onPressed: () {
-          if (ref.read(noDemoDataProvider)) {
-            showToast(context, 'Enter your mobile number and password above to sign in.', icon: 'info');
-            return;
-          }
-          context.push(R.otp, extra: '+91 98765 43210');
-        }),
+        AppButton(
+          'Sign in with OTP',
+          kind: BtnKind.outline,
+          height: 52,
+          icon: 'sms',
+          onPressed: () {
+            if (ref.read(noDemoDataProvider)) {
+              showToast(context, 'Enter your mobile number and password above to sign in.', icon: 'info');
+              return;
+            }
+            context.push(R.otp, extra: '+91 98765 43210');
+          },
+        ),
         const SizedBox(height: 12),
         Center(
           child: Wrap(
@@ -245,7 +281,7 @@ class _SignUpState extends ConsumerState<SignUpScreen> {
     setState(() {
       nameErr = name.text.trim().length >= 2 ? null : 'Enter your name';
       idErr = _validIdentity(id.text) ? null : 'Enter a valid email or 10-digit mobile number';
-      pwErr = pw.text.length >= 8 ? null : 'Password must be at least 8 characters';
+      pwErr = passwordProblem(pw.text);
     });
     if (nameErr != null || idErr != null || pwErr != null) return;
     if (!agree) {
@@ -258,7 +294,9 @@ class _SignUpState extends ConsumerState<SignUpScreen> {
       // A real account on the server. A guest account made earlier on this install is upgraded, so nothing is lost.
       setState(() => busy = true);
       final auth = BackendAuth.instance;
-      final err = auth.signedIn && auth.isAnonymous ? await auth.upgradeGuest(email, pw.text) : await auth.register(email, pw.text, name: name.text.trim());
+      final err = auth.signedIn && auth.isAnonymous
+          ? await auth.upgradeGuest(email, pw.text)
+          : await auth.register(email, pw.text, name: name.text.trim());
       if (!mounted) return;
       setState(() {
         busy = false;
@@ -286,7 +324,10 @@ class _SignUpState extends ConsumerState<SignUpScreen> {
     final digits = _phoneDigits(id.text);
     if (digits != null && ref.read(noDemoDataProvider)) {
       // Production: the code is checked first, then the account is created (see OtpScreen).
-      context.push(R.otp, extra: PhoneSignup(phone: digits, name: name.text.trim(), password: pw.text));
+      context.push(
+        R.otp,
+        extra: PhoneSignup(phone: digits, name: name.text.trim(), password: pw.text),
+      );
       return;
     }
     ref.read(userProvider.notifier).edit(name: name.text.trim(), handle: handle);
@@ -306,7 +347,14 @@ class _SignUpState extends ConsumerState<SignUpScreen> {
       subtitle: 'Save your progress and join a league.',
       owl: Img.owlPoint,
       children: [
-        AppField(controller: name, label: 'Your name', hint: 'Aarav Sharma', icon: 'person', error: nameErr, textInputAction: TextInputAction.next),
+        AppField(
+          controller: name,
+          label: 'Your name',
+          hint: 'Aarav Sharma',
+          icon: 'person',
+          error: nameErr,
+          textInputAction: TextInputAction.next,
+        ),
         const SizedBox(height: 14),
         AppField(
           controller: id,
@@ -322,12 +370,18 @@ class _SignUpState extends ConsumerState<SignUpScreen> {
         AppField(
           controller: pw,
           label: 'Password',
-          hint: 'At least 8 characters',
+          hint: 'Create a password',
           icon: 'lock',
           obscure: hide,
           error: pwErr,
-          suffix: RoundIconButton(hide ? 'visibility' : 'visibility_off', label: hide ? 'Show password' : 'Hide password', size: 20, onTap: () => setState(() => hide = !hide)),
+          suffix: RoundIconButton(
+            hide ? 'visibility' : 'visibility_off',
+            label: hide ? 'Show password' : 'Hide password',
+            size: 20,
+            onTap: () => setState(() => hide = !hide),
+          ),
         ),
+        const _PasswordRules(),
         const SizedBox(height: 12),
         Pressable(
           onTap: () => setState(() => agree = !agree),
@@ -337,11 +391,17 @@ class _SignUpState extends ConsumerState<SignUpScreen> {
                 duration: const Duration(milliseconds: 150),
                 width: 24,
                 height: 24,
-                decoration: BoxDecoration(color: agree ? p.primary : Colors.transparent, borderRadius: BorderRadius.circular(7), border: Border.all(color: agree ? p.primary : p.outline, width: 2)),
+                decoration: BoxDecoration(
+                  color: agree ? p.primary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(7),
+                  border: Border.all(color: agree ? p.primary : p.outline, width: 2),
+                ),
                 child: agree ? const Sym('check', size: 16, color: Colors.white) : null,
               ),
               const SizedBox(width: 10),
-              Expanded(child: Text('I agree to the Terms and Privacy Policy', style: AppText.small(color: p.muted))),
+              Expanded(
+                child: Text('I agree to the Terms and Privacy Policy', style: AppText.small(color: p.muted)),
+              ),
             ],
           ),
         ),
@@ -406,7 +466,9 @@ class _OtpState extends ConsumerState<OtpScreen> {
     setState(() => _busy = true);
     final auth = BackendAuth.instance;
     final email = phoneAccountEmail(su.phone);
-    final failure = auth.signedIn && auth.isAnonymous ? await auth.upgradeGuest(email, su.password) : await auth.register(email, su.password, name: su.name);
+    final failure = auth.signedIn && auth.isAnonymous
+        ? await auth.upgradeGuest(email, su.password)
+        : await auth.register(email, su.password, name: su.name);
     if (!mounted) return;
     if (failure != null) {
       setState(() {
@@ -456,7 +518,9 @@ class _OtpState extends ConsumerState<OtpScreen> {
     final p = context.p;
     return _AuthFrame(
       title: 'Enter the code',
-      subtitle: widget.signup != null ? 'We sent a 6-digit code to +91 ${widget.signup!.phone}. (Demo code: $demoOtp)' : 'We sent a 6-digit code to ${widget.phone}. (Demo: use 123456 or any 6 digits.)',
+      subtitle: widget.signup != null
+          ? 'We sent a 6-digit code to +91 ${widget.signup!.phone}. (Demo code: $demoOtp)'
+          : 'We sent a 6-digit code to ${widget.phone}. (Demo: use 123456 or any 6 digits.)',
       owl: Img.owlThink,
       children: [
         GestureDetector(
@@ -475,7 +539,10 @@ class _OtpState extends ConsumerState<OtpScreen> {
                       decoration: BoxDecoration(
                         color: p.surface,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: err != null ? AppColors.wrong : (ctrl.text.length == i ? p.primary : p.border), width: ctrl.text.length == i ? 2 : 1.5),
+                        border: Border.all(
+                          color: err != null ? AppColors.wrong : (ctrl.text.length == i ? p.primary : p.border),
+                          width: ctrl.text.length == i ? 2 : 1.5,
+                        ),
                       ),
                       child: Text(i < ctrl.text.length ? ctrl.text[i] : '', style: AppText.heading(22, color: p.ink)),
                     ),
@@ -499,17 +566,27 @@ class _OtpState extends ConsumerState<OtpScreen> {
             ],
           ),
         ),
-        if (err != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(err!, style: AppText.caption(color: AppColors.wrongText))),
+        if (err != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(err!, style: AppText.caption(color: AppColors.wrongText)),
+          ),
         const SizedBox(height: 24),
         AppButton(_busy ? 'Creating account…' : 'Verify and continue', onPressed: _busy ? null : _verify),
         const SizedBox(height: 8),
         Center(
           child: left > 0
-              ? Padding(padding: const EdgeInsets.all(12), child: Text('Resend code in 0:${left.toString().padLeft(2, '0')}', style: AppText.small(color: p.muted)))
-              : TextLink('Resend code', onTap: () {
-                  _startTimer();
-                  showToast(context, 'Code sent again', icon: 'sms');
-                }),
+              ? Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text('Resend code in 0:${left.toString().padLeft(2, '0')}', style: AppText.small(color: p.muted)),
+                )
+              : TextLink(
+                  'Resend code',
+                  onTap: () {
+                    _startTimer();
+                    showToast(context, 'Code sent again', icon: 'sms');
+                  },
+                ),
         ),
       ],
     );
@@ -544,7 +621,9 @@ class _ForgotState extends State<ForgotPasswordScreen> {
         owl: Img.owlCelebrate,
         children: [
           Center(child: TextLink('Back to sign in', onTap: () => context.popOrGo(R.signIn))),
-          Center(child: TextLink('Use a different email', color: p.muted, onTap: () => setState(() => sent = false))),
+          Center(
+            child: TextLink('Use a different email', color: p.muted, onTap: () => setState(() => sent = false)),
+          ),
         ],
       );
     }
@@ -553,7 +632,15 @@ class _ForgotState extends State<ForgotPasswordScreen> {
       subtitle: "Enter your email or mobile number and we'll send a reset link.",
       owl: Img.owlThink,
       children: [
-        AppField(controller: id, label: 'Email or mobile number', hint: 'you@example.com', icon: 'mail', keyboard: TextInputType.emailAddress, error: err, onSubmitted: (_) => _send()),
+        AppField(
+          controller: id,
+          label: 'Email or mobile number',
+          hint: 'you@example.com',
+          icon: 'mail',
+          keyboard: TextInputType.emailAddress,
+          error: err,
+          onSubmitted: (_) => _send(),
+        ),
         const SizedBox(height: 18),
         AppButton(busy ? 'Sending…' : 'Send reset link', onPressed: busy ? null : _send),
         const SizedBox(height: 6),
@@ -604,7 +691,8 @@ class _ResetState extends ConsumerState<ResetPasswordScreen> {
   Future<void> _update() async {
     final token = widget.token;
     if (token == null || token.isEmpty) return setState(() => err = 'Open the link from your reset e-mail to choose a new password.');
-    if (a.text.length < 8) return setState(() => err = 'Password must be at least 8 characters');
+    final weak = passwordProblem(a.text);
+    if (weak != null) return setState(() => err = weak);
     if (a.text != b.text) return setState(() => err = 'Passwords do not match');
     setState(() {
       err = null;
@@ -621,6 +709,7 @@ class _ResetState extends ConsumerState<ResetPasswordScreen> {
       }
     });
   }
+
   String? err;
   bool done = false, busy = false;
 
@@ -647,6 +736,7 @@ class _ResetState extends ConsumerState<ResetPasswordScreen> {
       owl: Img.owlPoint,
       children: [
         AppField(controller: a, label: 'New password', icon: 'lock', obscure: true, hint: 'New password'),
+        const _PasswordRules(),
         const SizedBox(height: 14),
         AppField(controller: b, label: 'Confirm password', icon: 'lock', obscure: true, hint: 'Repeat password', error: err),
         const SizedBox(height: 18),

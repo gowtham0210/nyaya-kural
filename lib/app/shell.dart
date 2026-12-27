@@ -13,10 +13,15 @@ class AppShell extends StatelessWidget {
 
   final StatefulNavigationShell shell;
 
+  /// Arena is the sixth branch: it has no tab, and "Path" (where it is opened from) stays selected while it is shown.
+  static const arenaBranch = 5;
+  static const pathTab = 2;
+  static int tabOf(int branch) => branch == arenaBranch ? pathTab : branch;
+
   static const _tabs = [
     ('Home', 'home'),
     ('Practice', 'menu_book'),
-    ('Arena', 'trophy'),
+    ('Path', 'route'),
     ('Discover', 'explore'),
     ('Profile', 'person'),
   ];
@@ -29,7 +34,9 @@ class AppShell extends StatelessWidget {
     return PopScope(
       canPop: shell.currentIndex == 0,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) shell.goBranch(0);
+        if (didPop) return;
+        // Back from Arena returns to the Path it was opened from; from any other tab, to Home.
+        shell.goBranch(shell.currentIndex == arenaBranch ? pathTab : 0);
       },
       child: Scaffold(
       backgroundColor: p.bg,
@@ -50,8 +57,9 @@ class AppShell extends StatelessWidget {
                     child: _NavItem(
                       label: context.t(_tabs[i].$1),
                       icon: _tabs[i].$2,
-                      active: shell.currentIndex == i,
-                      onTap: () => shell.goBranch(i, initialLocation: i == shell.currentIndex),
+                      active: tabOf(shell.currentIndex) == i,
+                      // Tapping Path while in Arena returns to the Path page itself.
+                      onTap: () => shell.goBranch(i, initialLocation: i == tabOf(shell.currentIndex)),
                     ),
                   ),
               ],

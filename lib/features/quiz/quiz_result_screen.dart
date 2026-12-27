@@ -19,9 +19,11 @@ import '../../core/widgets/sym.dart';
 import '../../state/app_state.dart';
 import '../../state/server_sync.dart' show serverSyncProvider;
 import '../../state/league_state.dart';
+import '../../state/lesson_pass.dart';
 import '../../state/progress_state.dart';
 import '../../state/quiz_state.dart';
 import '../home/home_widgets.dart' show fmtNum;
+import 'quiz_plans.dart' show launchQuiz;
 
 const _milestones = {7, 14, 30, 50, 100};
 
@@ -49,8 +51,8 @@ class _QuizResultState extends ConsumerState<QuizResultScreen> {
       final q = ref.read(quizProvider);
       if (q == null) return;
       ref.read(quizProvider.notifier).commit();
-      if (q.total > 0 && q.correct / q.total >= 0.6) confetti.play();
-      HapticFeedback.mediumImpact();
+      if (q.isLesson ? q.passed : (q.total > 0 && q.correct / q.total >= 0.6)) confetti.play();
+      if (ref.read(settingsProvider).haptics) HapticFeedback.mediumImpact();
       final now = ref.read(userProvider).streak;
       if (now > streakBefore && _milestones.contains(now)) {
         Future.delayed(const Duration(milliseconds: 2600), () {
@@ -79,6 +81,13 @@ class _QuizResultState extends ConsumerState<QuizResultScreen> {
     }
   }
 
+  /// Starts the same lesson again. The quiz screen replaces this one, so Back from it returns to where the lesson began.
+  void _retry() {
+    final cfg = ref.read(quizProvider)?.config;
+    if (cfg == null) return;
+    launchQuiz(context, ref, cfg, replace: true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(quizProvider);
@@ -88,7 +97,8 @@ class _QuizResultState extends ConsumerState<QuizResultScreen> {
     }
     final user = ref.watch(userProvider);
     final rank = ref.watch(myRankProvider);
-    final good = s.total > 0 && s.correct / s.total >= 0.6;
+    // A lesson is judged by the pass mark (50% of its marks); every other quiz keeps the old 60% "went well" feel.
+    final good = s.isLesson ? s.passed : (s.total > 0 && s.correct / s.total >= 0.6);
     final mistakes = ref.watch(progressProvider).mistakes.where((m) => s.records.any((r) => r.questionId == m.questionId && !r.correct)).toList();
     final c = ref.watch(contentProvider);
     final up = (rankBefore - rank).clamp(0, 30);
@@ -106,9 +116,10 @@ class _QuizResultState extends ConsumerState<QuizResultScreen> {
                     child: Column(
                       children: [
                         Pic(good ? Img.owlCelebrate : Img.owlThink, size: 150).animate().scale(begin: const Offset(0.8, 0.8), curve: Curves.easeOutBack, duration: 450.ms),
-                        Text(good ? 'Lesson complete!' : 'Tricky topic, ${user.firstName}', style: AppText.display(color: p.ink).copyWith(fontSize: 28)),
+                        Text(s.isLesson && !good ? 'Not passed yet' : (good ? 'Lesson complete!' : 'Tricky topic, ${user.firstName}'), style: AppText.display(color: p.ink).copyWith(fontSize: 28)),
                         const SizedBox(height: 4),
-                        Text(good ? s.config.chip : 'Most people slip here. Fix it now while it is fresh.', textAlign: TextAlign.center, style: AppText.small(color: p.muted, w: FontWeight.w400)),
+                        Text(s.isLesson && !good ? 'The next level opens when you reach the pass mark. Try this one again.' : (good ? s.config.chip : 'Most people slip here. Fix it now while it is fresh.'), textAlign: TextAlign.center, style: AppText.small(color: p.muted, w: FontWeight.w400)),
+                        if (s.isLesson) ...[const SizedBox(height: 14), _PassCard(s)],
                         const SizedBox(height: 18),
                         Row(
                           children: [
@@ -227,7 +238,15 @@ class _QuizResultState extends ConsumerState<QuizResultScreen> {
                     children: [
                       if (good)
                         AppButton('Continue', onPressed: _done)
-                      else ...[
+                      else if (s.isLesson) ...[
+                        // A failed level can be tried again straight away; nothing is unlocked and nothing is lost.
+                        AppButton('Retry level', icon: 'replay', onPressed: _retry),
+                        if (mistakes.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          AppButton('Review ${mistakes.length} mistake${mistakes.length == 1 ? '' : 's'}', kind: BtnKind.outline, height: 48, onPressed: () => context.push(R.review)),
+                        ],
+                        TextLink('Back to the path', onTap: _done),
+                      ] else ...[
                         AppButton(mistakes.isEmpty ? 'Continue' : 'Review ${mistakes.length} mistake${mistakes.length == 1 ? '' : 's'}', onPressed: mistakes.isEmpty ? _done : () => context.push(R.review)),
                         TextLink('Continue to Home', onTap: _done),
                       ],
@@ -249,6 +268,39 @@ class _QuizResultState extends ConsumerState<QuizResultScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Lesson result: the learner's marks, the pass mark and the verdict.
+class _PassCard extends StatelessWidget {
+  const _PassCard(this.s);
+  final QuizState s;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.p;
+    final ok = s.passed;
+    return AppCard(
+      key: const Key('lesson-pass-card'),
+      color: ok ? (p.dark ? const Color(0xFF14382C) : AppColors.mintWash) : (p.dark ? const Color(0xFF3A1F27) : AppColors.coralWash),
+      child: Column(children: [
+        Row(children: [
+          Sym(ok ? 'check_circle' : 'info', size: 22, color: ok ? AppColors.mint : AppColors.coral, fill: true),
+          const SizedBox(width: 8),
+          Expanded(child: Text(ok ? 'Passed' : 'Not passed', style: AppText.heading(16, color: p.ink))),
+        ]),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(child: Text('Your score', style: AppText.body(14, color: p.muted))),
+          Text('${s.marksScored} / ${s.marksAvailable}', key: const Key('lesson-score'), style: AppText.heading(15, color: p.ink)),
+        ]),
+        const SizedBox(height: 4),
+        Row(children: [
+          Expanded(child: Text('Needed to pass ($lessonPassPercent%)', style: AppText.body(14, color: p.muted))),
+          Text('${s.marksRequired} / ${s.marksAvailable}', key: const Key('lesson-required'), style: AppText.heading(15, color: p.ink)),
+        ]),
+      ]),
     );
   }
 }

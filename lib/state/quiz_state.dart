@@ -7,6 +7,7 @@ import '../data/remote/quiz_server.dart';
 import '../data/repositories/content_source.dart';
 import 'app_state.dart';
 import 'account.dart';
+import 'lesson_pass.dart';
 import 'progress_state.dart';
 import 'server_sync.dart';
 
@@ -109,6 +110,15 @@ class QuizState {
     }
     return best;
   }
+
+  /// Lesson quizzes only: the marks scored, the marks available and the pass mark (50% of them, see lesson_pass.dart).
+  bool get isLesson => config.kind == QuizKind.lesson;
+  int get marksAvailable => lessonTotalMarks(total);
+  int get marksScored => correct * lessonMarkPerQuestion;
+  int get marksRequired => lessonRequiredMarks(marksAvailable);
+
+  /// Whether the learner may move on. Always true for quizzes that are not lessons; a lesson needs the pass mark.
+  bool get passed => !isLesson || lessonPassed(scored: marksScored, totalMarks: marksAvailable);
 
   int get baseXp => records.fold(0, (a, r) => a + config.xpPerCorrect * (r.correct ? 1 : 0));
   int get comboXp => records.fold(0, (a, r) => a + (r.xp - (r.correct ? config.xpPerCorrect : 0)));
@@ -235,7 +245,20 @@ class QuizController extends Notifier<QuizState?> {
       combo: combo,
       records: [...s.records, AnswerRecord(questionId: q.id, chosen: chosen, correct: ok, xp: xp)],
     );
-    if (!ok && q.hasAnswer) ref.read(progressProvider.notifier).recordMistake(q.id);
+    final prog = ref.read(progressProvider.notifier);
+    if (ok) {
+      prog.fixMistakeIfAny(q.id);
+    } else {
+      // Saved however the answer was marked: on this device, or by the backend for questions whose answer is not held here.
+      final cfg = s.config;
+      prog.recordMistake(q.id,
+          kind: switch (cfg.kind) {
+            QuizKind.daily => MistakeEntry.mistakeDaily,
+            QuizKind.lesson => MistakeEntry.mistakeLesson,
+            _ => MistakeEntry.mistakePractice,
+          },
+          lessonId: cfg.kind == QuizKind.lesson ? cfg.lessonId : null);
+    }
   }
 
   /// Moves to the next question, or finishes the quiz.
@@ -337,7 +360,8 @@ class QuizController extends Notifier<QuizState?> {
           correct: s.correct,
           total: s.total,
           xp: s.totalXp,
-          lessonId: s.config.lessonId,
+          // A lesson is finished (and the next level opens) only when it was passed; a failed attempt leaves progress as it was.
+          lessonId: s.passed ? s.config.lessonId : null,
           daily: s.config.kind == QuizKind.daily,
           minutes: s.config.minutes,
           applyTotals: !serverPays,

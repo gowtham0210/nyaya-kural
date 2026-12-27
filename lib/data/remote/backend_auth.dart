@@ -127,6 +127,8 @@ class BackendAuth {
         return const AuthError('EMAIL_NOT_CONFIGURED', 'Password reset by email is not available yet.');
       case 'INVALID_OR_EXPIRED_RESET_TOKEN':
         return const AuthError('INVALID_OR_EXPIRED_RESET_TOKEN', 'This reset link has expired or was already used. Request a new one.');
+      case 'ACCOUNT_DELETED':
+        return const AuthError('ACCOUNT_DELETED', 'This account has been deleted.');
       case 'NETWORK':
         return AuthError('NETWORK', r.message);
     }
@@ -263,6 +265,39 @@ class BackendAuth {
   Future<({int status, String code, String message, dynamic data, Map<String, dynamic> meta})> publicGet(String path, {Duration timeout = const Duration(seconds: 12)}) async {
     final r = await _send('GET', path, timeout: timeout);
     return (status: r.status, code: r.code, message: r.message, data: r.data, meta: r.meta);
+  }
+
+  /// An authenticated upload of one file (multipart/form-data, the file in [field]). Same sign-in and token refresh as [call].
+  /// The server checks the real file type itself, so none is declared here.
+  Future<({int status, String code, String message, dynamic data})> uploadFile(String method, String path, List<int> bytes,
+      {required String filename, String field = 'file', Duration timeout = const Duration(seconds: 40)}) async {
+    Future<_Resp> once(String t) async {
+      try {
+        final req = http.MultipartRequest(method, Uri.parse('$_base$path'))
+          ..headers['Authorization'] = 'Bearer $t'
+          ..headers['Accept'] = 'application/json'
+          ..files.add(http.MultipartFile.fromBytes(field, bytes, filename: filename));
+        final r = await http.Response.fromStream(await _http.send(req).timeout(timeout));
+        Map<String, dynamic> j = const {};
+        try {
+          j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+        } catch (_) {}
+        return _Resp(r.statusCode, j);
+      } on TimeoutException {
+        return const _Resp(0, {'error': {'code': 'TIMEOUT', 'message': 'The upload took too long. Check your connection and try again.'}});
+      } catch (_) {
+        return const _Resp(0, {'error': {'code': 'NETWORK', 'message': 'Cannot reach the server. Check your connection and try again.'}});
+      }
+    }
+
+    var t = await token();
+    if (t == null) return (status: 401, code: 'NO_SESSION', message: 'Please sign in.', data: null);
+    var r = await once(t);
+    if (r.status == 401 && (r.code == 'TOKEN_EXPIRED' || r.code == 'INVALID_TOKEN')) {
+      t = await token(forceRefresh: true);
+      if (t != null) r = await once(t);
+    }
+    return (status: r.status, code: r.code, message: r.message, data: r.data);
   }
 
   /// For services that only need the outcome of an authenticated call.

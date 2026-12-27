@@ -125,41 +125,6 @@ class _FlamePainter extends CustomPainter {
   bool shouldRepaint(_FlamePainter o) => o.t != t || o.lit != lit;
 }
 
-/// Multi-colour Google "G" mark.
-class GoogleG extends StatelessWidget {
-  const GoogleG({super.key, this.size = 20});
-  final double size;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(width: size, height: size, child: CustomPaint(painter: _GPainter()));
-}
-
-class _GPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size s) {
-    final stroke = s.width * 0.2;
-    final c = s.center(Offset.zero);
-    final r = s.width / 2 - stroke / 2;
-    final rect = Rect.fromCircle(center: c, radius: r);
-    Paint arc(Color col) => Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = stroke
-      ..strokeCap = StrokeCap.butt
-      ..color = col;
-    double rad(double d) => d * math.pi / 180;
-    // Clockwise from 3 o'clock. Open gap sits at the upper right, like the real mark.
-    canvas.drawArc(rect, rad(225), rad(92), false, arc(const Color(0xFFEA4335))); // red, top
-    canvas.drawArc(rect, rad(134), rad(92), false, arc(const Color(0xFFFBBC05))); // yellow, left
-    canvas.drawArc(rect, rad(44), rad(92), false, arc(const Color(0xFF34A853))); // green, bottom
-    canvas.drawArc(rect, rad(0), rad(46), false, arc(const Color(0xFF4285F4))); // blue, lower right
-    // Horizontal bar of the G.
-    canvas.drawRect(Rect.fromLTRB(c.dx, c.dy - stroke / 2, s.width, c.dy + stroke / 2), Paint()..color = const Color(0xFF4285F4));
-  }
-
-  @override
-  bool shouldRepaint(_GPainter o) => false;
-}
-
 /// Original "red vs blue" boxing-glove illustration for 1v1 battles.
 /// Drawn in code, so it scales cleanly and carries no watermark.
 class GloveBadge extends StatelessWidget {

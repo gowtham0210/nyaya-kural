@@ -20,6 +20,7 @@ abstract final class R {
   // Tabs
   static const home = '/home';
   static const practice = '/practice';
+  static const path = '/path';
   static const arena = '/arena';
   static const discover = '/discover';
   static const profile = '/profile';

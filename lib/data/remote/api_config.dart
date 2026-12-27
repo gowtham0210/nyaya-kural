@@ -7,8 +7,9 @@ import 'package:flutter/foundation.dart';
 /// * Release builds default to the production API, so a build that forgets the flag can never ship pointing at a
 ///   developer machine. A release build that is given an address that is not `https://` (localhost, a LAN address,
 ///   plain http) refuses to start rather than send accounts and tokens somewhere unprotected.
-/// * Debug and profile builds default to a local backend (http://localhost:5000/api/v1). Android emulators reach the
-///   host machine at http://10.0.2.2:5000/api/v1.
+/// * Debug and profile builds default to the staging API ([developmentUrl]), not a local backend. To use a backend on
+///   this machine instead, pass --dart-define=API_BASE_URL=http://localhost:5000/api/v1 (Android emulators reach the
+///   host machine at http://10.0.2.2:5000/api/v1).
 ///
 /// Never put a secret in the app: it only needs this public address.
 class ApiConfig {
@@ -17,13 +18,29 @@ class ApiConfig {
   /// The deployed production API.
   static const productionUrl = 'https://nyayaapi.deepwebstudio.dev/api/v1';
 
-  /// The local backend used while developing.
-  static const developmentUrl = 'http://localhost:5000/api/v1';
+  /// The backend a debug or profile build talks to when no API_BASE_URL is given (the staging API).
+  static const developmentUrl = 'https://nyayaapi.deepwebstudio.dev/api/v1';
 
   static const _fromBuild = String.fromEnvironment('API_BASE_URL');
 
   /// The API address this build talks to, without a trailing slash.
   static final String baseUrl = resolve(_fromBuild, release: kReleaseMode);
+
+  /// The full address of a profile picture. The server saves a path such as `/api/v1/avatars/ID?v=VERSION`, which is joined to
+  /// this API's own origin; an absolute https address is used as it is. Anything else (empty, other schemes) gives "" so no
+  /// picture is requested.
+  static String avatarUrl(String raw, {String? base}) {
+    final r = raw.trim();
+    if (r.isEmpty) return '';
+    final b = Uri.tryParse(base ?? baseUrl);
+    if (r.startsWith('/') && !r.startsWith('//')) {
+      if (b == null || !b.hasAuthority) return '';
+      return '${b.scheme}://${b.authority}$r';
+    }
+    final u = Uri.tryParse(r);
+    if (u == null || u.host.isEmpty) return '';
+    return u.isScheme('https') || (b != null && b.isScheme('http') && u.isScheme('http')) ? r : '';
+  }
 
   /// True when the app is talking to the production API.
   static bool get isProduction => baseUrl == productionUrl;

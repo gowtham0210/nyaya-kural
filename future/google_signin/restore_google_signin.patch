@@ -1,0 +1,339 @@
+--- a/lib/features/auth/auth_screens.dart
++++ b/lib/features/auth/auth_screens.dart
+@@ -11,12 +11,14 @@
+ import '../../core/theme/app_colors.dart';
+ import '../../core/theme/app_text.dart';
+ import '../../core/widgets/buttons.dart';
++import '../../core/widgets/effects.dart';
+ import '../../core/widgets/feedback.dart';
+ import '../../core/widgets/media.dart';
+ import '../../core/widgets/pressable.dart';
+ import '../../core/widgets/scaffolds.dart';
+ import '../../core/widgets/sym.dart';
+ import '../../data/remote/backend_auth.dart';
++import '../../data/remote/google_auth.dart';
+ import '../../state/app_state.dart';
+ import 'password_rules.dart';
+ 
+@@ -136,6 +138,96 @@
+   ref.read(userProvider.notifier).adoptServerProfile(d.cast<String, dynamic>());
+ }
+ 
++/// "Continue with Google": gets an ID token from Google, has the backend verify it, and starts the same session a
++/// password sign-in does. Used on both the sign-in and the sign-up screen.
++class GoogleButton extends ConsumerStatefulWidget {
++  const GoogleButton({super.key, this.hideWhenOff = false});
++
++  /// When Google sign-in is switched off in this build: hide the button (sign-up) instead of showing the "not available" one (sign-in).
++  final bool hideWhenOff;
++
++  @override
++  ConsumerState<GoogleButton> createState() => _GoogleButtonState();
++}
++
++class _GoogleButtonState extends ConsumerState<GoogleButton> {
++  bool _busy = false;
++
++  Future<void> _tap() async {
++    if (_busy) return; // a second tap while one is running must not start a second request
++    setState(() => _busy = true);
++    try {
++      await _run();
++    } finally {
++      if (mounted) setState(() => _busy = false);
++    }
++  }
++
++  Future<void> _run() async {
++    final google = await ref.read(googleIdTokenSourceProvider).fetch();
++    if (!mounted) return;
++    switch (google) {
++      case GoogleCancelled():
++        return; // the learner backed out: nothing to report
++      case GoogleNotConfigured():
++        showToast(context, 'Google sign-in is not available yet. Use your email and password.', icon: 'info');
++        return;
++      case GoogleFailed(:final message):
++        showToast(context, message, icon: 'info');
++        return;
++      case GoogleIdToken(:final idToken):
++        final r = await BackendAuth.instance.signInWithGoogle(idToken);
++        if (!mounted) return;
++        final out = r.outcome;
++        if (out == null) {
++          showToast(context, r.error!.message, icon: 'info');
++          return;
++        }
++        ref.read(userProvider.notifier).startAccount(email: BackendAuth.instance.email ?? '');
++        await _pullProfile(ref);
++        if (!mounted) return;
++        if (out.passwordRemoved) {
++          showToast(
++            context,
++            'This account is now linked to Google, and its old password no longer works. From now on, sign in with Continue with Google.',
++            icon: 'info',
++          );
++        } else if (out.accountLinked) {
++          showToast(context, 'Google is now linked to your existing account.', icon: 'check');
++        }
++        if (out.isNewUser) {
++          // A brand-new account carries on with the same first steps as an email sign-up.
++          context.push(R.reminders);
++        } else {
++          _completeSignIn(context, ref);
++        }
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    if (!ref.watch(googleSignInEnabledProvider)) {
++      if (widget.hideWhenOff) return const SizedBox.shrink();
++      return AppButton(
++        'Continue with Google',
++        kind: BtnKind.outline,
++        height: 52,
++        iconWidget: const GoogleG(size: 22),
++        onPressed: () => showToast(context, 'Google sign-in is not available yet. Use your email and password.', icon: 'info'),
++      );
++    }
++    return _button();
++  }
++
++  Widget _button() => AppButton(
++    _busy ? 'Connecting to Google…' : 'Continue with Google',
++    kind: BtnKind.outline,
++    height: 52,
++    iconWidget: const GoogleG(size: 22),
++    onPressed: _busy ? null : _tap,
++  );
++}
++
+ void _completeSignIn(BuildContext context, WidgetRef ref) {
+   ref.read(settingsProvider.notifier).update((s) => s.copyWith(signedIn: true, onboarded: true));
+   context.go(R.home);
+@@ -225,6 +317,7 @@
+         const SizedBox(height: 6),
+         AppButton(busy ? 'Signing in…' : 'Sign in', onPressed: busy ? null : _submit),
+         _orDivider(context),
++        const GoogleButton(),
+         const SizedBox(height: 8),
+         AppButton(
+           'Sign in with OTP',
+@@ -407,6 +500,10 @@
+         ),
+         const SizedBox(height: 18),
+         AppButton(busy ? 'Creating account…' : 'Create account', onPressed: busy ? null : _submit),
++        if (ref.watch(googleSignInEnabledProvider)) ...[
++          _orDivider(context),
++          const GoogleButton(hideWhenOff: true),
++        ],
+         const SizedBox(height: 6),
+         Center(child: TextLink('I already have an account', onTap: () => context.pushReplacement(R.signIn))),
+       ],
+--- a/lib/features/onboarding/onboarding_screens.dart
++++ b/lib/features/onboarding/onboarding_screens.dart
+@@ -87,7 +87,7 @@
+ 
+ /// Shared frame for onboarding steps: back arrow, 5-step bar, body, CTA.
+ class _OnbFrame extends StatelessWidget {
+-  const _OnbFrame({required this.step, required this.child, required this.cta, this.onCta, this.secondary, this.onSecondary});
++  const _OnbFrame({required this.step, required this.child, required this.cta, this.onCta, this.secondary, this.onSecondary, this.footer});
+ 
+   final int step;
+   final Widget child;
+@@ -95,6 +95,7 @@
+   final VoidCallback? onCta;
+   final String? secondary;
+   final VoidCallback? onSecondary;
++  final Widget? footer;
+ 
+   @override
+   Widget build(BuildContext context) {
+@@ -117,6 +118,7 @@
+               child: Column(
+                 mainAxisSize: MainAxisSize.min,
+                 children: [
++                  ?footer,
+                   AppButton(cta, onPressed: onCta),
+                   if (secondary != null) TextLink(secondary!, onTap: onSecondary),
+                 ],
+@@ -464,6 +466,17 @@
+       onCta: () => context.push(R.signUp, extra: 'phone'),
+       secondary: 'Sign up with email',
+       onSecondary: () => context.push(R.signUp),
++      footer: Padding(
++        padding: const EdgeInsets.only(bottom: 10),
++        child: AppButton('Continue with Google', kind: BtnKind.outline, height: 48, iconWidget: const GoogleG(size: 22), onPressed: () {
++          if (ref.read(noDemoDataProvider)) {
++            showToast(context, 'Google sign-in is not available yet. Use your phone number or email.', icon: 'info');
++            return;
++          }
++          ref.read(settingsProvider.notifier).update((x) => x.copyWith(signedIn: true));
++          context.push(R.reminders);
++        }),
++      ),
+       child: Column(
+         children: [
+           const Pic(Img.owlCelebrate, size: 150).animate().scale(begin: const Offset(0.8, 0.8), curve: Curves.easeOutBack, duration: 500.ms),
+--- a/lib/data/remote/backend_auth.dart
++++ b/lib/data/remote/backend_auth.dart
+@@ -17,6 +17,20 @@
+   String toString() => message;
+ }
+ 
++/// What the backend did with a Google sign-in.
++class GoogleSignInOutcome {
++  const GoogleSignInOutcome({required this.isNewUser, required this.accountLinked, required this.passwordRemoved});
++
++  /// A brand-new account was created.
++  final bool isNewUser;
++
++  /// The Google identity was attached to an account that already existed with the same verified email.
++  final bool accountLinked;
++
++  /// That existing account's password was removed (its email had never been proven), so it can only be opened with Google now.
++  final bool passwordRemoved;
++}
++
+ class _Resp {
+   const _Resp(this.status, this.body);
+   final int status;
+@@ -127,6 +141,16 @@
+         return const AuthError('EMAIL_NOT_CONFIGURED', 'Password reset by email is not available yet.');
+       case 'INVALID_OR_EXPIRED_RESET_TOKEN':
+         return const AuthError('INVALID_OR_EXPIRED_RESET_TOKEN', 'This reset link has expired or was already used. Request a new one.');
++      case 'GOOGLE_AUTH_NOT_CONFIGURED':
++        return const AuthError('GOOGLE_AUTH_NOT_CONFIGURED', 'Google sign-in is not available yet. Use your email and password.');
++      case 'INVALID_GOOGLE_TOKEN':
++        return const AuthError('INVALID_GOOGLE_TOKEN', 'Google sign-in could not be verified. Please try again.');
++      case 'GOOGLE_TOKEN_EXPIRED':
++        return const AuthError('GOOGLE_TOKEN_EXPIRED', 'The Google sign-in expired. Please try again.');
++      case 'GOOGLE_EMAIL_NOT_VERIFIED':
++        return const AuthError('GOOGLE_EMAIL_NOT_VERIFIED', 'Your Google email address is not verified, so it cannot be used to sign in.');
++      case 'GOOGLE_EMAIL_UNSUPPORTED':
++        return const AuthError('GOOGLE_EMAIL_UNSUPPORTED', 'This Google email address cannot be used here.');
+       case 'ACCOUNT_DELETED':
+         return const AuthError('ACCOUNT_DELETED', 'This account has been deleted.');
+       case 'NETWORK':
+@@ -171,6 +195,22 @@
+   Future<AuthError?> register(String email, String password, {String? name}) =>
+       _send('POST', '/auth/register', body: {'email': email.trim(), 'password': password, if (name != null && name.trim().length >= 2) 'name': name.trim()}).then(_grant);
+ 
++  /// Signs in (or signs up) with a Google ID token. The tokens are stored exactly as for a password sign-in. Returns the
++  /// outcome, or the error to show.
++  Future<({GoogleSignInOutcome? outcome, AuthError? error})> signInWithGoogle(String idToken) async {
++    final r = await _send('POST', '/auth/google', body: {'idToken': idToken}, timeout: const Duration(seconds: 20));
++    if (!r.ok || r.data is! Map) return (outcome: null, error: _error(r));
++    final d = r.data as Map;
++    if (d['refreshToken'] is! String || d['user'] is! Map || (d['user'] as Map)['id'] is! String) {
++      return (outcome: null, error: const AuthError('ERROR', 'Something went wrong. Please try again.'));
++    }
++    await _start(d);
++    return (
++      outcome: GoogleSignInOutcome(isNewUser: d['isNewUser'] == true, accountLinked: d['accountLinked'] == true, passwordRemoved: d['passwordRemoved'] == true),
++      error: null,
++    );
++  }
++
+   /// Turns the current guest account into a real one, keeping its user id and progress.
+   Future<AuthError?> upgradeGuest(String email, String password) async {
+     final t = await token();
+--- a/lib/core/widgets/effects.dart
++++ b/lib/core/widgets/effects.dart
+@@ -125,6 +125,41 @@
+   bool shouldRepaint(_FlamePainter o) => o.t != t || o.lit != lit;
+ }
+ 
++/// Multi-colour Google "G" mark.
++class GoogleG extends StatelessWidget {
++  const GoogleG({super.key, this.size = 20});
++  final double size;
++
++  @override
++  Widget build(BuildContext context) => SizedBox(width: size, height: size, child: CustomPaint(painter: _GPainter()));
++}
++
++class _GPainter extends CustomPainter {
++  @override
++  void paint(Canvas canvas, Size s) {
++    final stroke = s.width * 0.2;
++    final c = s.center(Offset.zero);
++    final r = s.width / 2 - stroke / 2;
++    final rect = Rect.fromCircle(center: c, radius: r);
++    Paint arc(Color col) => Paint()
++      ..style = PaintingStyle.stroke
++      ..strokeWidth = stroke
++      ..strokeCap = StrokeCap.butt
++      ..color = col;
++    double rad(double d) => d * math.pi / 180;
++    // Clockwise from 3 o'clock. Open gap sits at the upper right, like the real mark.
++    canvas.drawArc(rect, rad(225), rad(92), false, arc(const Color(0xFFEA4335))); // red, top
++    canvas.drawArc(rect, rad(134), rad(92), false, arc(const Color(0xFFFBBC05))); // yellow, left
++    canvas.drawArc(rect, rad(44), rad(92), false, arc(const Color(0xFF34A853))); // green, bottom
++    canvas.drawArc(rect, rad(0), rad(46), false, arc(const Color(0xFF4285F4))); // blue, lower right
++    // Horizontal bar of the G.
++    canvas.drawRect(Rect.fromLTRB(c.dx, c.dy - stroke / 2, s.width, c.dy + stroke / 2), Paint()..color = const Color(0xFF4285F4));
++  }
++
++  @override
++  bool shouldRepaint(_GPainter o) => false;
++}
++
+ /// Original "red vs blue" boxing-glove illustration for 1v1 battles.
+ /// Drawn in code, so it scales cleanly and carries no watermark.
+ class GloveBadge extends StatelessWidget {
+--- a/test/account_gate_test.dart
++++ b/test/account_gate_test.dart
+@@ -4,6 +4,7 @@
+ import 'package:nyaya_kural/app/app.dart';
+ import 'package:nyaya_kural/app/router.dart';
+ import 'package:nyaya_kural/app/routes.dart';
++import 'package:nyaya_kural/core/widgets/effects.dart';
+ import 'package:nyaya_kural/data/remote/backend_auth.dart';
+ import 'package:nyaya_kural/data/repositories/content_source.dart';
+ import 'package:nyaya_kural/state/app_state.dart';
+@@ -40,25 +41,18 @@
+     expect(find.text('Sign in to continue'), findsNothing);
+   });
+ 
+-  testWidgets('sign-in screen has no Google button; email and password sign-in is still there', (t) async {
++  testWidgets('sign-in screen shows the Google G, and Google does not sign anyone in', (t) async {
+     await open(t, R.signIn);
+-    expect(find.text('Continue with Google'), findsNothing);
+-    expect(find.textContaining('Google'), findsNothing);
+-    expect(find.text('Sign in'), findsWidgets);
+-    expect(find.text('Forgot password?'), findsOneWidget);
++    expect(find.byType(GoogleG), findsOneWidget);
++    await t.tap(find.text('Continue with Google'));
++    await t.pump(const Duration(milliseconds: 300));
++    expect(find.textContaining('Google sign-in is not available'), findsOneWidget);
++    expect(BackendAuth.instance.signedIn, isFalse);
+   });
+ 
+-  testWidgets('sign-up screen has no Google button', (t) async {
+-    await open(t, R.signUp);
+-    expect(find.textContaining('Google'), findsNothing);
+-    expect(find.text('Create account'), findsOneWidget);
+-  });
+-
+-  testWidgets('first-win screen offers phone and email only (no Google)', (t) async {
++  testWidgets('first-win screen uses the Google G (not the mail icon)', (t) async {
+     await open(t, R.firstWin);
+-    expect(find.text('Continue with Google'), findsNothing);
+-    expect(find.text('Continue with phone number'), findsOneWidget);
+-    expect(find.text('Sign up with email'), findsOneWidget);
++    expect(find.byType(GoogleG), findsOneWidget);
+   });
+ 
+   testWidgets('first-win screen has no "Skip for now": registering or signing in is required', (t) async {
+--- a/pubspec.yaml
++++ b/pubspec.yaml
+@@ -18,6 +18,7 @@
+   flutter_riverpod: ^3.4.3
+   flutter_secure_storage: ^11.2.0
+   go_router: ^18.1.1
++  google_sign_in: ^7.2.0
+   http: ^1.6.0
+   image_picker: ^1.2.4
+   intl: ^0.20.3

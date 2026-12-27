@@ -67,7 +67,7 @@ void main() {
   Future<void> fillSignUp(WidgetTester t, {String phone = '98765 43210'}) async {
     await t.enterText(find.byType(EditableText).at(0), 'Asha Rao');
     await t.enterText(find.byType(EditableText).at(1), phone);
-    await t.enterText(find.byType(EditableText).at(2), 'secret-pass1');
+    await t.enterText(find.byType(EditableText).at(2), 'Secret-pass1!');
     await t.ensureVisible(find.text('Create account'));
     await t.pump();
     await t.tap(find.text('Create account'));
@@ -119,7 +119,7 @@ void main() {
     addTearDown(() => FlutterError.onError = prev);
     taken.add('919876543210@phone.invalid');
     await t.enterText(find.byType(EditableText).at(0), '9876543210');
-    await t.enterText(find.byType(EditableText).at(1), 'secret-pass1');
+    await t.enterText(find.byType(EditableText).at(1), 'Secret-pass1!');
     await t.tap(find.text('Sign in').first);
     await settle(t);
     expect(posts.firstWhere((p) => p.path == '/auth/login').body['email'], '919876543210@phone.invalid');

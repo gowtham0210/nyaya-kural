@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,10 +18,15 @@ import '../../core/widgets/surfaces.dart';
 import '../../core/widgets/sym.dart';
 import '../../data/models/discover.dart';
 import '../../state/app_state.dart';
+import '../../state/faq_saved.dart';
 import '../../state/progress_state.dart';
 import '../../state/quiz_state.dart';
+import '../faq/faq_models.dart' show LegalFaq;
+import '../faq/faq_rich_text.dart' show faqSpans;
+import '../faq/faq_screen.dart' show FaqActions;
 import '../quiz/quiz_plans.dart';
 import 'discover_widgets.dart';
+import 'judgment_share.dart';
 
 /// Discover tab.
 class DiscoverScreen extends ConsumerStatefulWidget {
@@ -243,9 +247,13 @@ class _JudgmentState extends ConsumerState<JudgmentScreen> {
                 Expanded(child: BarProgress(value: progress, height: 6)),
                 const SizedBox(width: 8),
                 BookmarkButton('judg:${j.id}'),
-                RoundIconButton('ios_share', label: 'Share', onTap: () {
-                  Clipboard.setData(ClipboardData(text: '${j.title} ${j.citation}'));
-                  showToast(context, 'Citation copied', icon: 'content_copy');
+                // Opens the system share sheet (WhatsApp and every other app that takes text), not the clipboard.
+                RoundIconButton('ios_share', label: 'Share', onTap: () async {
+                  try {
+                    await ref.read(judgmentShareProvider)(j);
+                  } catch (_) {
+                    if (context.mounted) showToast(context, "Couldn't open the share sheet. Try again.", icon: 'info');
+                  }
                 }),
               ]),
             ),
@@ -590,7 +598,30 @@ class SavedScreen extends ConsumerStatefulWidget {
 
 class _SavedState extends ConsumerState<SavedScreen> {
   int tab = 0;
-  static const _tabs = [('q', 'Questions'), ('law', 'Laws'), ('feed', 'Updates'), ('judg', 'Judgments'), ('tip', 'Tips')];
+  static const _tabs = [('q', 'Questions'), ('law', 'Laws'), ('feed', 'Updates'), ('judg', 'Judgments'), ('tip', 'Tips'), ('faq', 'FAQs')];
+
+  /// A saved Legal FAQ: its answer and the same Save, Share, Source and Ask Senior actions.
+  void _showFaq(BuildContext context, LegalFaq f) {
+    final p = context.p;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: p.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 20),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(f.question, style: AppText.heading(17, color: p.ink, height: 1.35)),
+            const SizedBox(height: 10),
+            Text.rich(TextSpan(children: faqSpans(f.answer, base: AppText.body(15, color: p.ink, height: 1.6), bold: AppText.body(15, w: FontWeight.w800, color: p.primaryText, height: 1.6)))),
+            const SizedBox(height: 14),
+            FaqActions(faq: f),
+          ]),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -599,7 +630,8 @@ class _SavedState extends ConsumerState<SavedScreen> {
     final p = context.p;
     final prefix = _tabs[tab].$1;
     final ids = lib.ofType(prefix).toList();
-    final counts = [for (final t in _tabs) lib.ofType(t.$1).length];
+    final faqs = ref.watch(savedFaqsProvider);
+    final counts = [for (final t in _tabs) t.$1 == 'faq' ? faqs.length : lib.ofType(t.$1).length];
     final rows = <Widget>[];
     for (final id in ids) {
       switch (prefix) {
@@ -625,6 +657,17 @@ class _SavedState extends ConsumerState<SavedScreen> {
           if (t != null) rows.add(_SavedRow(title: t.title, sub: t.ref, onTap: () => context.push(R.tip(t.id)), onRemove: () => ref.read(libraryProvider.notifier).toggleSaved('tip:$id')));
       }
     }
+    if (prefix == 'faq') {
+      for (final f in faqs) {
+        rows.add(_SavedRow(
+          key: ValueKey('saved-faq-${f.id}'),
+          title: f.question,
+          sub: f.category,
+          onTap: () => _showFaq(context, f),
+          onRemove: () => ref.read(savedFaqsProvider.notifier).toggle(f),
+        ));
+      }
+    }
     return PageScaffold(
       title: context.t('Saved'),
       child: Column(
@@ -646,7 +689,7 @@ class _SavedState extends ConsumerState<SavedScreen> {
 }
 
 class _SavedRow extends StatelessWidget {
-  const _SavedRow({required this.title, required this.sub, required this.onTap, required this.onRemove});
+  const _SavedRow({super.key, required this.title, required this.sub, required this.onTap, required this.onRemove});
   final String title;
   final String sub;
   final VoidCallback onTap;

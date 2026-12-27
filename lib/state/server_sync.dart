@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/models/arena.dart';
+import '../data/remote/api_config.dart';
 import '../data/remote/arena_api.dart';
 import '../data/remote/backend_auth.dart';
 import '../data/remote/exam_server.dart';
@@ -25,6 +27,8 @@ import 'progress_state.dart';
 /// * When a different account signs in on this device, the previous account's local library is dropped first.
 class ServerSync extends Notifier<int> {
   static const _kOwner = 'synced_user_id_v1';
+  static const _kGoalPending = 'goal_pending_v1';
+  static const _kSettingsPending = 'settings_pending_v1';
 
   LearnerApi _api = LearnerApi();
   ExamServer _exams = ExamServer();
@@ -48,6 +52,13 @@ class ServerSync extends Notifier<int> {
   LearnerApi get api => _api;
 
   bool get _hasSession => BackendAuth.instance.signedIn;
+
+  /// Opens a chapter chest on the backend. Without an account (demo and tests) there is no server to ask: `local`.
+  Future<({String state, int coins, int? coinsTotal})> claimChapterChest(String chapterId) async {
+    if (!_hasSession) return (state: 'local', coins: chapterChestCoinsLocal, coinsTotal: null);
+    return _api.claimChapterChest(chapterId);
+  }
+  static const chapterChestCoinsLocal = 50;
 
   /// Reads everything back (single-flight). Safe to call often.
   Future<void> pull() => _running ??= _pull().whenComplete(() => _running = null);
@@ -76,6 +87,11 @@ class ServerSync extends Notifier<int> {
     // A real account's profile comes from the server (a guest account keeps the on-device profile).
     if (!BackendAuth.instance.isAnonymous) ref.read(userProvider.notifier).adoptServerProfile(me);
 
+    // Continue Learning: the lessons this account has passed come back from the backend, so progress follows the account
+    // across logout, a reinstall and another device. The Daily Quiz has its own server-day rules and is not touched here.
+    final passed = await _api.completedLessons();
+    if (passed != null) ref.read(progressProvider.notifier).mergeCompletedLessons(passed);
+
     final lib = await _api.library();
     if (lib != null) {
       final notifier = ref.read(libraryProvider.notifier);
@@ -93,7 +109,20 @@ class ServerSync extends Notifier<int> {
     }
 
     final st = await _api.settings();
-    if (st != null) ref.read(settingsProvider.notifier).applyServer(st);
+    if (st != null) {
+      final pending = prefs.getString(_kGoalPending);
+      final pendingSettings = _pendingSettings();
+      final send = ref.read(settingsProvider.notifier).applyServer(st, pendingGoal: pending, pendingSettings: pendingSettings);
+      if (pendingSettings.isNotEmpty) {
+        // Changes made here that the backend never received (offline, or before sign-up) win over its older copy, and go up now.
+        if (await _api.patchSettings(pendingSettings)) await prefs.remove(_kSettingsPending);
+      }
+      if (send && pending != null) {
+        if (await _api.patchSettings({'goalId': pending})) await prefs.remove(_kGoalPending);
+      } else {
+        await prefs.remove(_kGoalPending);
+      }
+    }
     await _pullExamHistory();
     await pullArena(firstLoad: true);
     await prefs.setString(_kOwner, uid);
@@ -102,7 +131,30 @@ class ServerSync extends Notifier<int> {
 
   /// League standings and achievements, from the backend. Only used once the backend pays rewards: before that its
   /// weekly points are all zero and the app keeps showing its own sample table and achievement list.
-  Future<void> pullArena({bool firstLoad = false}) async {
+  ///
+  /// One read runs at a time. A call that arrives meanwhile (a second quiz finishing) asks for one more read straight after
+  /// it, so the league shown is never an older answer arriving late, and each award is looked at in order.
+  Future<void> pullArena({bool firstLoad = false}) {
+    final running = _arenaRunning;
+    if (running != null) {
+      _arenaAgain = true;
+      return running;
+    }
+    return _arenaRunning = _runArena(firstLoad).whenComplete(() => _arenaRunning = null);
+  }
+
+  Future<void>? _arenaRunning;
+  bool _arenaAgain = false;
+
+  Future<void> _runArena(bool firstLoad) async {
+    do {
+      _arenaAgain = false;
+      await _pullArena(firstLoad: firstLoad);
+      firstLoad = false;
+    } while (_arenaAgain);
+  }
+
+  Future<void> _pullArena({bool firstLoad = false}) async {
     if (!serverRewards || !_hasSession) return;
     final list = await _arena.achievements();
     if (list != null) {
@@ -133,7 +185,7 @@ class ServerSync extends Notifier<int> {
           zone: mine['zone'] as String? ?? 'safe',
           entries: [
             for (final x in board?.items ?? const <Map<String, dynamic>>[])
-              LeagueEntry(rank: (x['rank'] as num?)?.toInt() ?? 0, name: x['name'] as String? ?? 'Learner', city: x['city'] as String? ?? '', xp: (x['points'] as num?)?.toInt() ?? 0, you: x['isMe'] == true)
+              LeagueEntry(rank: (x['rank'] as num?)?.toInt() ?? 0, name: x['name'] as String? ?? 'Learner', city: x['city'] as String? ?? '', xp: (x['points'] as num?)?.toInt() ?? 0, you: x['isMe'] == true, avatarUrl: ApiConfig.avatarUrl(x['avatarUrl'] as String? ?? ''))
           ],
         ));
   }
@@ -174,8 +226,44 @@ class ServerSync extends Notifier<int> {
     if (_hasSession) unawaited(_api.readBulk(keys));
   }
 
-  void pushSettings(Map<String, Object?> body) {
-    if (_hasSession) unawaited(_api.patchSettings(body));
+  /// Sends the learner's exam pick. With no account yet, or when the request fails, it is remembered and sent after sign-in.
+  Future<void> pushGoal(String id) async {
+    final prefs = ref.read(prefsProvider);
+    if (_hasSession && await _api.patchSettings({'goalId': id})) {
+      await prefs.remove(_kGoalPending);
+    } else {
+      await prefs.setString(_kGoalPending, id);
+    }
+  }
+
+  /// Settings changed here that the backend has not confirmed yet (key to value).
+  Map<String, Object?> _pendingSettings() {
+    final raw = ref.read(prefsProvider).getString(_kSettingsPending);
+    if (raw == null) return {};
+    try {
+      return {...(jsonDecode(raw) as Map).cast<String, Object?>()};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Sends changed settings. One the backend did not accept (no connection, or no account yet) is remembered and sent after
+  /// the next sign-in, instead of being replaced by the backend's older copy (a Sound or Haptics switch must stay as set).
+  Future<void> pushSettings(Map<String, Object?> body) async {
+    final prefs = ref.read(prefsProvider);
+    final pending = _pendingSettings();
+    if (_hasSession && await _api.patchSettings(body)) {
+      for (final k in body.keys) {
+        pending.remove(k);
+      }
+    } else {
+      pending.addAll({for (final e in body.entries) if (e.key != 'goalId') e.key: e.value}); // the exam goal has its own handling
+    }
+    if (pending.isEmpty) {
+      await prefs.remove(_kSettingsPending);
+    } else {
+      await prefs.setString(_kSettingsPending, jsonEncode(pending));
+    }
   }
 
   /// Quiz sessions whose completion did not reach the backend earlier are finished now. Sessions the backend will

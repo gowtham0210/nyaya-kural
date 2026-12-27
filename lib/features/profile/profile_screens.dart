@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/routes.dart';
+import '../../core/audio/sfx.dart';
 import '../../core/constants/assets.dart';
 import '../../core/l10n/strings.dart';
 import '../../core/theme/app_colors.dart';
@@ -26,6 +27,18 @@ import '../../state/app_state.dart';
 import '../../state/arena_server_state.dart';
 import '../../state/progress_state.dart';
 import '../onboarding/onboarding_screens.dart' show formatTime;
+import 'avatar_picker.dart';
+import '../../state/server_sync.dart';
+import '../../state/reminder_state.dart';
+
+/// The career-rank chip on the profile. Every account starts at the first rank, "Law Student", so it must not be shown
+/// by default: it appears only when the learner chose the law-student category (the LLB exam goal) themselves.
+/// Ranks earned with XP (Junior Advocate and above) are progress, so they always show.
+String? careerRankLabel({required int lifetimeXp, required bool goalChosen, required String goalCode}) {
+  final i = (lifetimeXp ~/ 4000).clamp(0, careerRanks.length - 1);
+  if (i == 0 && !(goalChosen && goalCode == 'LLB')) return null;
+  return careerRanks[i];
+}
 
 String _fmt(int n) => n >= 1000 ? '${(n / 1000).toStringAsFixed(n >= 10000 ? 0 : 1)}k' : '$n';
 
@@ -40,9 +53,11 @@ class ProfileScreen extends ConsumerWidget {
     final c = ref.watch(contentProvider);
     final lib = ref.watch(libraryProvider);
     final attempts = ref.watch(attemptsProvider);
+    final goalChosen = ref.watch(settingsProvider.select((s) => s.goalChosen));
     final goal = c.goal(ref.watch(settingsProvider.select((s) => s.goalId)));
     final tier = LeagueTier.values[u.leagueIndex.clamp(0, 5)];
-    final rank = careerRanks[(u.lifetimeXp ~/ 4000).clamp(0, careerRanks.length - 1)];
+    final goalCode = goal.code.toUpperCase();
+    final rank = careerRankLabel(lifetimeXp: u.lifetimeXp, goalChosen: goalChosen, goalCode: goalCode);
     final achs = ref.watch(achievementsProvider);
     final earned = achs.where((a) => a.earned).length;
     return Scaffold(
@@ -58,24 +73,18 @@ class ProfileScreen extends ConsumerWidget {
               padding: const EdgeInsets.all(16),
               child: Column(children: [
                 Row(children: [
-                  Avatar(u.name, size: 72, ring: u.isPro),
+                  Avatar(u.name, size: 72, ring: u.isPro, imageUrl: u.pictureUrl),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(u.name, style: AppText.h1(color: p.ink)),
                       if (u.handle.isNotEmpty || u.city.isNotEmpty) Text([u.handle, u.city].where((e) => e.isNotEmpty).join(' · '), style: AppText.small(color: p.muted)),
                       const SizedBox(height: 6),
-                      Wrap(spacing: 6, runSpacing: 6, children: [TagChip(rank), TagChip('${goal.code} aspirant', bg: AppColors.amberWash, fg: AppColors.ink)]),
+                      Wrap(spacing: 6, runSpacing: 6, children: [if (rank != null) TagChip(rank), if (goalChosen) TagChip('${goal.code} aspirant', bg: AppColors.amberWash, fg: AppColors.ink)]),
                     ]),
                   ),
                 ]),
                 if (u.bio.isNotEmpty) ...[const SizedBox(height: 12), Align(alignment: Alignment.centerLeft, child: Text(u.bio, style: AppText.bodyText(color: p.ink)))],
-                const SizedBox(height: 14),
-                Row(children: [
-                  Expanded(child: _Mini('${u.followers}', 'Followers')),
-                  Expanded(child: _Mini('${u.following}', 'Following')),
-                  Expanded(child: _Mini(u.joined.isEmpty ? '—' : u.joined, 'Joined')),
-                ]),
                 const SizedBox(height: 14),
                 AppButton('Edit profile', kind: BtnKind.outline, height: 46, icon: 'edit', onPressed: () => context.push(R.editProfile)),
               ]),
@@ -144,7 +153,6 @@ class ProfileScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 18),
             GroupCard(children: [
-              if (c.caseCards.isNotEmpty) ListRow(icon: 'collections_bookmark', title: 'Case card collection', trailingText: '${c.caseCards.where((x) => x.collected).length}/${c.caseCards.length}', onTap: () => context.push(R.collection)),
               ListRow(icon: 'bookmarks', title: context.t('Saved'), trailingText: '${lib.saved.length}', onTap: () => context.push(R.saved)),
               ListRow(icon: 'history', title: 'Mock exam history', trailingText: '${attempts.length}', onTap: () => context.push(R.mockHistory)),
               ListRow(icon: 'error', title: 'Mistake notebook', trailingText: '${ref.watch(progressProvider).toReview} to review', onTap: () => context.push(R.mistakes)),
@@ -156,14 +164,6 @@ class ProfileScreen extends ConsumerWidget {
       ),
     );
   }
-}
-
-class _Mini extends StatelessWidget {
-  const _Mini(this.v, this.l);
-  final String v, l;
-
-  @override
-  Widget build(BuildContext context) => Column(children: [Text(v, style: AppText.heading(17, color: context.p.ink)), Text(l, style: AppText.caption(color: context.p.muted, w: FontWeight.w500))]);
 }
 
 class _StatCard extends StatelessWidget {
@@ -248,71 +248,32 @@ class AchievementBadge extends StatelessWidget {
   }
 }
 
-/// Achievements and case cards.
-class CollectionScreen extends ConsumerStatefulWidget {
+/// All achievements (the case-card collection was removed from the profile).
+class CollectionScreen extends ConsumerWidget {
   const CollectionScreen({super.key});
 
   @override
-  ConsumerState<CollectionScreen> createState() => _CollectionState();
-}
-
-class _CollectionState extends ConsumerState<CollectionScreen> {
-  int tab = 0;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = ref.watch(contentProvider);
+  Widget build(BuildContext context, WidgetRef ref) {
     final p = context.p;
     return PageScaffold(
-      title: 'Collection',
+      title: 'Achievements',
       child: Column(children: [
-        SegTabs(labels: const ['Case cards', 'Achievements'], index: tab, onChanged: (i) => setState(() => tab = i)),
-        const SizedBox(height: 16),
-        if (tab == 0) ...[
-          Text('${c.caseCards.where((x) => x.collected).length} of ${c.caseCards.length} collected. Finish a judgment quiz to earn its card.', style: AppText.small(color: p.muted, w: FontWeight.w400)),
-          const SizedBox(height: 12),
-          for (final k in c.caseCards)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Opacity(
-                opacity: k.collected ? 1 : 0.65,
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: k.collected ? (k.rare ? AppColors.ink : p.surface) : p.surface,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: k.rare && k.collected ? AppColors.yellow : p.border, width: k.rare && k.collected ? 2 : 1),
-                  ),
-                  child: Row(children: [
-                    Container(width: 52, height: 52, alignment: Alignment.center, decoration: BoxDecoration(color: k.collected ? AppColors.primary : p.border, borderRadius: BorderRadius.circular(14)), child: k.collected ? Text('${k.year}', style: AppText.heading(13, color: Colors.white)) : Sym('lock', size: 22, color: p.iconMuted)),
-                    const SizedBox(width: 14),
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(k.collected ? k.title : '???', style: AppText.heading(16, color: k.collected && k.rare ? Colors.white : p.ink)),
-                      const SizedBox(height: 2),
-                      Text(k.collected ? k.line : k.unlockHint, style: AppText.small(color: k.collected && k.rare ? Colors.white.withValues(alpha: 0.8) : p.muted, w: FontWeight.w400)),
-                    ])),
-                    if (k.rare && k.collected) const Sym('star', size: 22, color: AppColors.yellow, fill: true),
-                  ]),
-                ),
-              ),
+        for (final a in ref.watch(achievementsProvider))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: AppCard(
+              child: Row(children: [
+                AchievementBadge(a, size: 60),
+                const SizedBox(width: 14),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(a.title, style: AppText.heading(16, color: p.ink)),
+                  Text(a.hint, style: AppText.small(color: p.muted, w: FontWeight.w400)),
+                  const SizedBox(height: 8),
+                  Row(children: [Expanded(child: BarProgress(value: a.progress / a.target, height: 8, color: a.earned ? AppColors.mint : AppColors.primary)), const SizedBox(width: 8), Text('${a.progress.clamp(0, a.target)}/${a.target}', style: AppText.caption(color: p.muted))]),
+                ])),
+              ]),
             ),
-        ] else
-          for (final a in ref.watch(achievementsProvider))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: AppCard(
-                child: Row(children: [
-                  AchievementBadge(a, size: 60),
-                  const SizedBox(width: 14),
-                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(a.title, style: AppText.heading(16, color: p.ink)),
-                    Text(a.hint, style: AppText.small(color: p.muted, w: FontWeight.w400)),
-                    const SizedBox(height: 8),
-                    Row(children: [Expanded(child: BarProgress(value: a.progress / a.target, height: 8, color: a.earned ? AppColors.mint : AppColors.primary)), const SizedBox(width: 8), Text('${a.progress.clamp(0, a.target)}/${a.target}', style: AppText.caption(color: p.muted))]),
-                  ])),
-                ]),
-              ),
-            ),
+          ),
       ]),
     );
   }
@@ -336,6 +297,57 @@ class _EditState extends ConsumerState<EditProfileScreen> {
   late final email = TextEditingController(text: u.email);
   late final phone = TextEditingController(text: u.phone);
   bool tried = false;
+  bool _uploading = false;
+
+  /// Gallery, then a preview to confirm, then the upload. The picture is saved on the server and shown everywhere the avatar is.
+  Future<void> _changePicture() async {
+    if (_uploading) return;
+    if (!BackendAuth.instance.signedIn) {
+      showToast(context, 'Sign in to add a profile picture', icon: 'info');
+      return;
+    }
+    final PickedAvatar? picked;
+    try {
+      picked = await ref.read(avatarPickerProvider)();
+    } catch (_) {
+      if (mounted) showToast(context, "Couldn't open your gallery. Check the app's photo access.", icon: 'info');
+      return;
+    }
+    if (picked == null || !mounted) return; // cancelled in the gallery
+    final problem = avatarProblem(picked.bytes);
+    if (problem != null) {
+      showToast(context, problem, icon: 'info');
+      return;
+    }
+    final use = await confirmAvatar(context, picked.bytes);
+    if (!use || !mounted) return; // cancelled: nothing changes
+    setState(() => _uploading = true);
+    final r = await ref.read(serverSyncProvider.notifier).api.uploadAvatar(picked.bytes, filename: picked.name);
+    if (!mounted) return;
+    setState(() => _uploading = false);
+    if (r.url == null) {
+      showToast(context, r.error ?? "Couldn't upload the picture. Try again.", icon: 'info');
+      return;
+    }
+    ref.read(userProvider.notifier).setAvatarUrl(r.url!);
+    showToast(context, 'Profile picture updated', icon: 'check_circle');
+  }
+
+  Future<void> _removePicture() async {
+    if (_uploading) return;
+    final ok = await confirmDialog(context, title: 'Remove your picture?', message: 'Your initial will be shown instead.', confirm: 'Remove');
+    if (!ok || !mounted) return;
+    setState(() => _uploading = true);
+    final done = await ref.read(serverSyncProvider.notifier).api.removeAvatar();
+    if (!mounted) return;
+    setState(() => _uploading = false);
+    if (!done) {
+      showToast(context, "Couldn't remove the picture. Try again.", icon: 'info');
+      return;
+    }
+    ref.read(userProvider.notifier).setAvatarUrl('');
+    showToast(context, 'Profile picture removed', icon: 'check_circle');
+  }
 
   @override
   void dispose() {
@@ -364,10 +376,18 @@ class _EditState extends ConsumerState<EditProfileScreen> {
       title: 'Edit profile',
       bottom: AppButton('Save changes', onPressed: save),
       child: Column(children: [
-        Center(child: Stack(children: [
-          Avatar(name.text, size: 96),
-          Positioned(right: 0, bottom: 0, child: Container(width: 32, height: 32, decoration: BoxDecoration(color: context.p.primary, shape: BoxShape.circle, border: Border.all(color: context.p.bg, width: 2)), child: const Sym('photo_camera', size: 16, color: Colors.white))),
-        ])),
+        Center(
+          child: Pressable(
+            onTap: _changePicture,
+            semanticLabel: 'Change profile picture',
+            child: Stack(children: [
+              Avatar(name.text, size: 96, imageUrl: ref.watch(userProvider.select((x) => x.pictureUrl))),
+              if (_uploading) Positioned.fill(child: DecoratedBox(decoration: const BoxDecoration(color: Color(0x88000000), shape: BoxShape.circle), child: const Center(child: SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white))))),
+              Positioned(right: 0, bottom: 0, child: Container(width: 32, height: 32, decoration: BoxDecoration(color: context.p.primary, shape: BoxShape.circle, border: Border.all(color: context.p.bg, width: 2)), child: const Sym('photo_camera', size: 16, color: Colors.white))),
+            ]),
+          ),
+        ),
+        if (ref.watch(userProvider.select((x) => x.avatarUrl.isNotEmpty))) Center(child: TextLink('Remove photo', onTap: _removePicture)),
         const SizedBox(height: 20),
         AppField(label: 'Full name', controller: name, error: nameErr, onChanged: (_) => setState(() {})),
         const SizedBox(height: 14),
@@ -408,7 +428,7 @@ class SettingsScreen extends ConsumerWidget {
         SegTabs(labels: const ['System', 'Light', 'Dark'], index: s.themeMode, onChanged: (i) => n.update((x) => x.copyWith(themeMode: i))),
         group('Learning', [
           ListRow(icon: 'language', title: 'App language', trailingText: lang.native, onTap: () => context.push(R.settingsLanguage)),
-          ListRow(icon: 'flag', title: 'Exam goal', trailingText: c.goal(s.goalId).code, onTap: () => context.push(R.settingsGoal)),
+          ListRow(icon: 'flag', title: 'Exam goal', trailingText: s.goalChosen ? c.goal(s.goalId).code : 'Not set', onTap: () => context.push(R.settingsGoal)),
           ListRow(icon: 'timer', title: 'Daily goal', trailingText: '${s.dailyGoalMin} min', onTap: () => _pickGoal(context, ref)),
           ListRow(icon: 'subject', title: 'Explanations', trailingText: s.explanation == 'exam' ? 'Exam style' : 'Simple', onTap: () => n.update((x) => x.copyWith(explanation: x.explanation == 'exam' ? 'simple' : 'exam'))),
         ]),
@@ -420,7 +440,10 @@ class SettingsScreen extends ConsumerWidget {
           ListRow(icon: 'notifications', title: 'Notification settings', onTap: () => context.push(R.settingsNotifications)),
         ]),
         group('Feedback', [
-          ToggleRow(icon: 'volume_up', title: 'Sound effects', value: s.sound, onChanged: (v) => n.update((x) => x.copyWith(sound: v))),
+          ToggleRow(icon: 'volume_up', title: 'Sound effects', value: s.sound, onChanged: (v) {
+            n.update((x) => x.copyWith(sound: v));
+            if (!v) ref.read(sfxProvider).stopAll();
+          }),
           ToggleRow(icon: 'mobile_vibrate', title: 'Haptics', value: s.haptics, onChanged: (v) => n.update((x) => x.copyWith(haptics: v))),
         ]),
         group('Demo controls', [
@@ -556,15 +579,15 @@ class GoalSettingsScreen extends ConsumerWidget {
         for (final g in c.goals) Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: AppCard(
-            color: g.id == s.goalId ? p.primaryTint.withValues(alpha: 0.6) : p.surface,
-            borderColor: g.id == s.goalId ? p.primary : null,
-            borderWidth: g.id == s.goalId ? 2 : 1,
-            onTap: () => ref.read(settingsProvider.notifier).update((x) => x.copyWith(goalId: g.id)),
+            color: s.goalChosen && g.id == s.goalId ? p.primaryTint.withValues(alpha: 0.6) : p.surface,
+            borderColor: s.goalChosen && g.id == s.goalId ? p.primary : null,
+            borderWidth: s.goalChosen && g.id == s.goalId ? 2 : 1,
+            onTap: () => ref.read(settingsProvider.notifier).chooseGoal(g.id),
             child: Row(children: [
               SubjectMark(g.code, size: 48),
               const SizedBox(width: 14),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(g.title, style: AppText.heading(16, color: p.ink)), Text(g.subtitle, style: AppText.small(color: p.muted, w: FontWeight.w400))])),
-              if (g.id == s.goalId) Sym('check_circle', size: 26, color: p.primary, fill: true),
+              if (s.goalChosen && g.id == s.goalId) Sym('check_circle', size: 26, color: p.primary, fill: true),
             ]),
           ),
         ),
@@ -594,6 +617,15 @@ class NotificationSettingsScreen extends ConsumerWidget {
       title: 'Notification settings',
       child: GroupCard(children: [
         ToggleRow(icon: 'local_fire_department', title: 'Streak reminder', subtitle: 'Daily at ${formatTime(s.reminderHour, s.reminderMinute)}', value: s.streakReminder, onChanged: (v) => n.update((x) => x.copyWith(streakReminder: v))),
+        ListRow(
+          icon: 'notifications',
+          title: 'Send a test notification',
+          subtitle: 'Checks that reminders can reach this phone',
+          onTap: () async {
+            final msg = await ref.read(reminderControllerProvider.notifier).sendTest();
+            if (context.mounted) showToast(context, msg, icon: 'notifications');
+          },
+        ),
         ToggleRow(icon: 'trophy', title: 'League updates', subtitle: 'Rank changes and promotions', value: s.leagueUpdates, onChanged: (v) => n.update((x) => x.copyWith(leagueUpdates: v))),
         ToggleRow(icon: 'gavel', title: 'Judgment of the day', subtitle: 'Every morning at 9:00', value: s.judgmentOfDay, onChanged: (v) => n.update((x) => x.copyWith(judgmentOfDay: v))),
         ToggleRow(icon: 'sports_mma', title: 'Friend challenges', value: s.friendChallenges, onChanged: (v) => n.update((x) => x.copyWith(friendChallenges: v))),
@@ -607,7 +639,7 @@ class NotificationSettingsScreen extends ConsumerWidget {
 class NotificationsScreen extends ConsumerWidget {
   const NotificationsScreen({super.key});
 
-  static const _tabRoutes = {R.home, R.practice, R.arena, R.discover, R.profile};
+  static const _tabRoutes = {R.home, R.practice, R.path, R.arena, R.discover, R.profile};
 
   static String _icon(String kind) => switch (kind) { 'streak' => 'local_fire_department', 'league' => 'trophy', 'news' => 'newspaper', 'exam' => 'assignment', 'tip' => 'lightbulb', _ => 'sports_mma' };
 

@@ -115,7 +115,7 @@ void main() {
     await tap(t, 'Create account');
     expect(find.text('Password must be at least 8 characters'), findsOneWidget);
     expect(calls, isEmpty);
-    await type(t, 2, 'long-enough-1');
+    await type(t, 2, 'Long-enough-1!');
     await tap(t, 'Create account');
     await t.pump(const Duration(seconds: 1));
     expect(BackendAuth.instance.signedIn, isTrue);
@@ -123,12 +123,55 @@ void main() {
     expect([body['email'], body['name']], ['a@example.com', 'Asha Rao']);
   });
 
+  testWidgets('create account: each missing kind of character is named, and nothing is sent until all are present', (t) async {
+    routes['POST /auth/register'] = (_) => ok(session(), 201);
+    await open(t, R.signUp);
+    await type(t, 0, 'Asha Rao');
+    await type(t, 1, 'a@example.com');
+    const cases = {
+      'alllowercase1!': 'Add at least one uppercase letter (A-Z)',
+      'ALLUPPERCASE1!': 'Add at least one lowercase letter (a-z)',
+      'NoNumbersHere!': 'Add at least one number (0-9)',
+      'NoSymbols1234': 'Add at least one special symbol, for example ! @ # \$ %',
+      'Ab1!': 'Password must be at least 8 characters',
+    };
+    for (final e in cases.entries) {
+      await type(t, 2, e.key);
+      await tap(t, 'Create account');
+      expect(find.text(e.value), findsOneWidget, reason: e.key);
+      expect(calls, isEmpty, reason: e.key);
+    }
+    await type(t, 2, 'Abcdef1!');
+    await tap(t, 'Create account');
+    await t.pump(const Duration(seconds: 1));
+    expect(BackendAuth.instance.signedIn, isTrue);
+  });
+
+  testWidgets('the password rules sit below the field, not inside it', (t) async {
+    await open(t, R.signUp);
+    expect(find.byKey(const ValueKey('password-rules')), findsOneWidget);
+    expect(find.text('Create a password'), findsOneWidget);
+    expect(find.textContaining('at least 8 characters, with an uppercase'), findsOneWidget);
+    await open(t, '${R.resetDone}?token=tok');
+    expect(find.byKey(const ValueKey('password-rules')), findsOneWidget);
+  });
+
+  testWidgets('reset password applies the same rule', (t) async {
+    routes['POST /auth/reset-password'] = (_) => ok({'reset': true});
+    await open(t, '${R.resetDone}?token=tok-from-email');
+    await type(t, 0, 'alllowercase1!');
+    await type(t, 1, 'alllowercase1!');
+    await tap(t, 'Update password');
+    expect(find.text('Add at least one uppercase letter (A-Z)'), findsOneWidget);
+    expect(calls, isEmpty);
+  });
+
   testWidgets('create account with a taken e-mail points the user to sign in', (t) async {
     routes['POST /auth/register'] = (_) => err(409, 'EMAIL_ALREADY_REGISTERED');
     await open(t, R.signUp);
     await type(t, 0, 'Asha Rao');
     await type(t, 1, 'a@example.com');
-    await type(t, 2, 'long-enough-1');
+    await type(t, 2, 'Long-enough-1!');
     await tap(t, 'Create account');
     expect(find.text('This email is already registered. Sign in instead.'), findsOneWidget);
     expect(BackendAuth.instance.signedIn, isFalse);
@@ -155,25 +198,25 @@ void main() {
   testWidgets('the link in the e-mail opens the reset screen; the token goes to the backend with the new password', (t) async {
     routes['POST /auth/reset-password'] = (_) => ok({'reset': true});
     await open(t, '${R.resetDone}?token=tok-from-email');
-    await type(t, 0, 'brand-new-pass-1');
-    await type(t, 1, 'brand-new-pass-1');
+    await type(t, 0, 'Brand-new-pass-1!');
+    await type(t, 1, 'Brand-new-pass-1!');
     await tap(t, 'Update password');
     expect(find.text('Password updated'), findsOneWidget);
-    expect(jsonDecode(calls.single.body), {'token': 'tok-from-email', 'newPassword': 'brand-new-pass-1'});
+    expect(jsonDecode(calls.single.body), {'token': 'tok-from-email', 'newPassword': 'Brand-new-pass-1!'});
   });
 
   testWidgets('an expired reset link is explained; opening the screen without a link sends nothing', (t) async {
     routes['POST /auth/reset-password'] = (_) => err(400, 'INVALID_OR_EXPIRED_RESET_TOKEN');
     await open(t, '${R.resetDone}?token=old');
-    await type(t, 0, 'brand-new-pass-1');
-    await type(t, 1, 'brand-new-pass-1');
+    await type(t, 0, 'Brand-new-pass-1!');
+    await type(t, 1, 'Brand-new-pass-1!');
     await tap(t, 'Update password');
     expect(find.textContaining('expired or was already used'), findsOneWidget);
 
     calls.clear();
     await open(t, R.resetDone);
-    await type(t, 0, 'brand-new-pass-1');
-    await type(t, 1, 'brand-new-pass-1');
+    await type(t, 0, 'Brand-new-pass-1!');
+    await type(t, 1, 'Brand-new-pass-1!');
     await tap(t, 'Update password');
     expect(find.textContaining('Open the link from your reset e-mail'), findsOneWidget);
     expect(calls, isEmpty);

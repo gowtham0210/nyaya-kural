@@ -87,7 +87,7 @@ class _Brand extends StatelessWidget {
 
 /// Shared frame for onboarding steps: back arrow, 5-step bar, body, CTA.
 class _OnbFrame extends StatelessWidget {
-  const _OnbFrame({required this.step, required this.child, required this.cta, this.onCta, this.secondary, this.onSecondary, this.footer});
+  const _OnbFrame({required this.step, required this.child, required this.cta, this.onCta, this.secondary, this.onSecondary});
 
   final int step;
   final Widget child;
@@ -95,7 +95,6 @@ class _OnbFrame extends StatelessWidget {
   final VoidCallback? onCta;
   final String? secondary;
   final VoidCallback? onSecondary;
-  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -118,7 +117,6 @@ class _OnbFrame extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  ?footer,
                   AppButton(cta, onPressed: onCta),
                   if (secondary != null) TextLink(secondary!, onTap: onSecondary),
                 ],
@@ -212,7 +210,7 @@ class OnbLanguageScreen extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          OwlSays(context.t('Namaste! Which language do you want to learn in?')),
+          OwlSays('${greetingFor(s.lang)}! ${context.t('Which language do you want to learn in?')}'),
           const SizedBox(height: 20),
           for (final l in appLanguages.take(2)) ...[
             _ChoiceCard(
@@ -322,6 +320,10 @@ class OnbGoalScreen extends ConsumerWidget {
       step: 2,
       cta: context.t('Continue'),
       onCta: () {
+        if (!s.goalChosen) {
+          showToast(context, 'Pick what you are preparing for to continue', icon: 'info');
+          return;
+        }
         // "Just curious" has no exam to plan for: straight to the warm-up question.
         if (c.goal(s.goalId).code == 'ME') {
           ref.read(settingsProvider.notifier).update((x) => x.copyWith(examDays: 0));
@@ -340,8 +342,8 @@ class OnbGoalScreen extends ConsumerWidget {
               leading: SubjectMark(g.code, size: 44),
               title: g.title,
               subtitle: g.subtitle,
-              selected: s.goalId == g.id,
-              onTap: () => ref.read(settingsProvider.notifier).update((x) => x.copyWith(goalId: g.id)),
+              selected: s.goalChosen && s.goalId == g.id,
+              onTap: () => ref.read(settingsProvider.notifier).chooseGoal(g.id),
             ),
             const SizedBox(height: 10),
           ],
@@ -462,17 +464,6 @@ class _OnbFirstWinState extends ConsumerState<OnbFirstWinScreen> {
       onCta: () => context.push(R.signUp, extra: 'phone'),
       secondary: 'Sign up with email',
       onSecondary: () => context.push(R.signUp),
-      footer: Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: AppButton('Continue with Google', kind: BtnKind.outline, height: 48, iconWidget: const GoogleG(size: 22), onPressed: () {
-          if (ref.read(noDemoDataProvider)) {
-            showToast(context, 'Google sign-in is not available yet. Use your phone number or email.', icon: 'info');
-            return;
-          }
-          ref.read(settingsProvider.notifier).update((x) => x.copyWith(signedIn: true));
-          context.push(R.reminders);
-        }),
-      ),
       child: Column(
         children: [
           const Pic(Img.owlCelebrate, size: 150).animate().scale(begin: const Offset(0.8, 0.8), curve: Curves.easeOutBack, duration: 500.ms),

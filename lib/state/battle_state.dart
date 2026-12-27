@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -6,10 +7,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/models/arena.dart';
 import '../data/models/learning.dart';
+import '../data/remote/api_config.dart';
 import '../data/remote/arena_api.dart';
 import '../data/remote/quiz_server.dart';
 import '../data/repositories/content_source.dart';
 import 'app_state.dart';
+import 'achievement_state.dart';
+import 'progress_state.dart';
 import 'server_sync.dart';
 
 class RoundResult {
@@ -45,6 +49,7 @@ class BattleState {
     this.waiting = false,
     this.outcome,
     this.notice,
+    this.endedBecause,
     this.earnedXp = 0,
     this.earnedCoins = 0,
     this.startedAt,
@@ -74,6 +79,10 @@ class BattleState {
   /// Online: win | draw | loss once the backend has decided.
   final String? outcome;
   final String? notice;
+
+  /// Set with [notice] when the battle ended before it began, so the screen can say what happened:
+  /// `declined` (the opponent is gone or cancelled), `offline`, `account`, `noOpponent` or `error`.
+  final String? endedBecause;
   final int earnedXp;
   final int earnedCoins;
 
@@ -120,6 +129,7 @@ class BattleState {
     bool? waiting,
     String? outcome,
     String? Function()? notice,
+    String? Function()? endedBecause,
     int? earnedXp,
     int? earnedCoins,
     DateTime? startedAt,
@@ -133,6 +143,7 @@ class BattleState {
     waiting: waiting ?? this.waiting,
     outcome: outcome ?? this.outcome,
     notice: notice == null ? this.notice : notice(),
+    endedBecause: endedBecause == null ? this.endedBecause : endedBecause(),
     earnedXp: earnedXp ?? this.earnedXp,
     earnedCoins: earnedCoins ?? this.earnedCoins,
     startedAt: startedAt ?? this.startedAt,
@@ -155,6 +166,20 @@ class BattleState {
 /// 1v1 battles. Two modes share the screens:
 ///  * practice: local, against a sample opponent, pays nothing and never touches rankings (findMatch);
 ///  * online: a real learner, every question, answer, score and reward decided by the backend (findOnline).
+const botWinReward = (xp: 30, coins: 15);
+const botDrawReward = (xp: 15, coins: 8);
+const botLossReward = (xp: 5, coins: 3);
+
+/// The XP a bot's profile starts with, so it never shows "0 XP". It is a fixed profile value per bot name (the same every
+/// time that bot appears, 200 to 1,495), not random; what the bot earns from matches against the learner is added on top.
+int botBaseXp(String name) {
+  var h = 0;
+  for (final u in name.codeUnits) {
+    h = (h * 31 + u) & 0x7fffffff;
+  }
+  return 200 + (h % 260) * 5;
+}
+
 class BattleController extends Notifier<BattleState?> {
   Timer? _timer;
   ArenaApi _api = ArenaApi();
@@ -204,13 +229,49 @@ class BattleController extends Notifier<BattleState?> {
   /// Names (and home cities) for the stand-in opponent. They are used one after another, in a shuffled order, so
   /// the same learner never meets the same name twice in a row and sees every name before one comes back.
   static const _botPeople = <(String, String)>[
-    ('Karthik', 'Chennai'), ('Meera', 'Coimbatore'), ('Arjun', 'Madurai'), ('Divya', 'Bengaluru'),
-    ('Rahul', 'Hyderabad'), ('Ananya', 'Pune'), ('Vikram', 'Delhi'), ('Sneha', 'Kochi'),
-    ('Imran', 'Mumbai'), ('Lakshmi', 'Tiruchirappalli'), ('Siddharth', 'Jaipur'), ('Pooja', 'Salem'),
-    ('Naveen', 'Mysuru'), ('Harini', 'Vellore'), ('Aditya', 'Lucknow'), ('Nisha', 'Thiruvananthapuram'),
+    ('Karthik', 'Chennai'),
+    ('Meera', 'Coimbatore'),
+    ('Arjun', 'Madurai'),
+    ('Divya', 'Bengaluru'),
+    ('Rahul', 'Hyderabad'),
+    ('Ananya', 'Pune'),
+    ('Vikram', 'Delhi'),
+    ('Sneha', 'Kochi'),
+    ('Imran', 'Mumbai'),
+    ('Lakshmi', 'Tiruchirappalli'),
+    ('Siddharth', 'Jaipur'),
+    ('Pooja', 'Salem'),
+    ('Naveen', 'Mysuru'),
+    ('Harini', 'Vellore'),
+    ('Aditya', 'Lucknow'),
+    ('Nisha', 'Thiruvananthapuram'),
   ];
   static List<(String, String)> _botQueue = [];
   static String? _lastBot;
+
+  static const _kBotXp = 'bot_xp_v1';
+
+  @visibleForTesting
+  void debugCreditBotForTest(String name, int xp) => _creditBot(name, xp);
+
+  /// The XP a bot has earned from the matches played against it on this device (name to XP).
+  Map<String, int> _botXpLedger() {
+    try {
+      final raw = ref.read(prefsProvider).getString(_kBotXp);
+      if (raw == null) return {};
+      return {for (final e in (jsonDecode(raw) as Map).entries) e.key as String: (e.value as num).toInt()};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// A bot earns what the learner's result leaves it with (it won when the learner lost), by the same reward table. Its
+  /// profile shows this total, so it is real and grows as it plays; nothing is made up.
+  void _creditBot(String name, int xp) {
+    final ledger = _botXpLedger();
+    ledger[name] = (ledger[name] ?? 0) + xp;
+    unawaited(ref.read(prefsProvider).setString(_kBotXp, jsonEncode(ledger)));
+  }
 
   @visibleForTesting
   Opponent nextBotOpponent() {
@@ -223,7 +284,7 @@ class BattleController extends Notifier<BattleState?> {
     }
     final p = _botQueue.removeAt(0);
     _lastBot = p.$1;
-    return Opponent(name: p.$1, city: p.$2, xp: 0, won: 0, lost: 0);
+    return Opponent(name: p.$1, city: p.$2, xp: botBaseXp(p.$1) + (_botXpLedger()[p.$1] ?? 0), won: 0, lost: 0);
   }
 
   /// Nobody is waiting: the learner plays Owl Bot instead. The opponent is shown with a plain name (a product decision); its moves are
@@ -237,7 +298,7 @@ class BattleController extends Notifier<BattleState?> {
         if (subjects.contains(q.subjectId)) q,
     ]..shuffle(_rng);
     if (pool.length < BattleState.rounds) {
-      state = state!.copyWith(notice: () => 'No opponent was available right now. Please try again later.');
+      state = state!.copyWith(notice: () => 'No opponent was available right now. Please try again later.', endedBecause: () => 'noOpponent');
       return;
     }
     _ticket++; // the search is over
@@ -252,6 +313,12 @@ class BattleController extends Notifier<BattleState?> {
     _timer = Timer(const Duration(milliseconds: 1800), () {
       if (state?.bot == true && state!.phase == BattlePhase.found) startCountdown();
     });
+  }
+
+  /// The match screen shows the opponent coming to a stop before the countdown, so it takes over from the short automatic wait
+  /// after "found" and calls [startCountdown] itself when the animation has finished. Does nothing outside that phase.
+  void holdCountdown() {
+    if (state?.phase == BattlePhase.found) _timer?.cancel();
   }
 
   void startCountdown() {
@@ -440,7 +507,7 @@ class BattleController extends Notifier<BattleState?> {
     final ticket = ++_ticket;
     final creator = (open['creator'] as Map?)?.cast<String, dynamic>() ?? const {};
     state = BattleState(
-      opponent: Opponent(name: creator['name'] as String? ?? 'Opponent', city: creator['city'] as String? ?? '', xp: 0, won: 0, lost: 0),
+      opponent: Opponent(name: creator['name'] as String? ?? 'Opponent', city: creator['city'] as String? ?? '', xp: 0, won: 0, lost: 0, avatarUrl: ApiConfig.avatarUrl(creator['avatarUrl'] as String? ?? '')),
       topic: open['topicLabel'] as String? ?? 'Mixed',
       questionIds: const [],
       phase: BattlePhase.lobby,
@@ -469,7 +536,8 @@ class BattleController extends Notifier<BattleState?> {
           'UNAUTHORIZED' || 'NO_SESSION' => 'Sign in to play real opponents.',
           _ => 'Could not start a battle. Try again, or play a practice match.',
         };
-    state = state!.copyWith(notice: () => text);
+    final why = message != null ? 'declined' : switch (code) { 'NETWORK' => 'offline', 'ACCOUNT_REQUIRED' || 'UNAUTHORIZED' || 'NO_SESSION' => 'account', _ => 'error' };
+    state = state!.copyWith(notice: () => text, endedBecause: () => why);
   }
 
   void _matched(int ticket, Map<String, dynamic> b) {
@@ -478,7 +546,7 @@ class BattleController extends Notifier<BattleState?> {
     state = state!.copyWith(
       phase: BattlePhase.found,
       battleId: b['id'] as String?,
-      opponent: Opponent(name: o['name'] as String? ?? 'Opponent', city: o['city'] as String? ?? '', xp: 0, won: 0, lost: 0),
+      opponent: Opponent(name: o['name'] as String? ?? 'Opponent', city: o['city'] as String? ?? '', xp: 0, won: 0, lost: 0, avatarUrl: ApiConfig.avatarUrl(o['avatarUrl'] as String? ?? '')),
     );
     _timer = Timer(const Duration(milliseconds: 1400), () {
       if (_alive(ticket) && state!.phase == BattlePhase.found) startCountdown();
@@ -621,6 +689,28 @@ class BattleController extends Notifier<BattleState?> {
       earnedCoins: (rewards['coins'] as num?)?.toInt() ?? 0,
     );
     unawaited(ref.read(serverSyncProvider.notifier).afterQuiz()); // totals, league points and achievements come from the backend
+  }
+
+  /// A bot match is practice that still pays: XP and coins by result, kept on this device (the backend does not pay for bot matches).
+  /// Pays once per match: a second call for the same match returns null.
+  ({int xp, int coins})? payBotMatch(String outcome) {
+    final s = state;
+    if (s == null || !s.bot || s.earnedXp > 0 || s.earnedCoins > 0) return null;
+    final r = switch (outcome) {
+      'win' => botWinReward,
+      'draw' => botDrawReward,
+      _ => botLossReward,
+    };
+    state = s.copyWith(earnedXp: r.xp, earnedCoins: r.coins);
+    _creditBot(s.opponent.name, switch (outcome) { 'win' => botLossReward.xp, 'draw' => botDrawReward.xp, _ => botWinReward.xp });
+    final user = ref.read(userProvider.notifier);
+    user.applyProgress(xp: r.xp, weeklyXp: r.xp, coins: r.coins);
+    ref.read(progressProvider.notifier).botMatchDone(won: outcome == 'win', lost: outcome == 'loss');
+    if (outcome == 'win') {
+      ref.read(progressProvider.notifier).battleWon();
+      ref.read(achievementUnlockProvider.notifier).unlock('a2'); // First victory
+    }
+    return r;
   }
 
   void clear() {

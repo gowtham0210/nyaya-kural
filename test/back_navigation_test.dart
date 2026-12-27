@@ -44,7 +44,7 @@ void main() {
   testWidgets('Back from a section goes to Home, and Back from Home exits', (t) async {
     final exits = <int>[];
     final r = await boot(t, R.home, exits);
-    for (final tab in [R.practice, R.arena, R.discover, R.profile]) {
+    for (final tab in [R.practice, R.path, R.discover, R.profile]) {
       r.go(tab);
       await t.pump(const Duration(milliseconds: 400));
       expect(where(r), tab);
@@ -56,10 +56,25 @@ void main() {
     expect(exits, isNotEmpty, reason: 'Back on Home closes the app');
   });
 
+  testWidgets('Back from Arena returns to the Path it is opened from, then Home', (t) async {
+    final exits = <int>[];
+    final r = await boot(t, R.home, exits);
+    r.go(R.path);
+    await t.pump(const Duration(milliseconds: 300));
+    r.go(R.arena);
+    await t.pump(const Duration(milliseconds: 400));
+    expect(where(r), R.arena);
+    await back(t);
+    expect(where(r), R.path);
+    await back(t);
+    expect(where(r), R.home);
+    expect(exits, isEmpty);
+  });
+
   testWidgets('Back after switching through several tabs still returns to Home', (t) async {
     final exits = <int>[];
     final r = await boot(t, R.home, exits);
-    r.go(R.arena);
+    r.go(R.path);
     await t.pump(const Duration(milliseconds: 300));
     r.go(R.profile);
     await t.pump(const Duration(milliseconds: 300));

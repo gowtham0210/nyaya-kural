@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import 'buttons.dart';
+import 'pressable.dart';
 import 'sym.dart';
 
 /// Screen with the standard back-arrow header and a scrollable body.
@@ -75,8 +76,11 @@ class PageScaffold extends StatelessWidget {
 
 /// Large screen title used in tab roots ("Practice", "Arena").
 class TabTitle extends StatelessWidget {
-  const TabTitle(this.title, {super.key, this.actions = const []});
+  const TabTitle(this.title, {super.key, this.actions = const [], this.onBack});
   final String title;
+
+  /// When set, a back arrow leads the title (a page reached from another tab, such as Arena from Path).
+  final VoidCallback? onBack;
   final List<Widget> actions;
 
   @override
@@ -85,6 +89,10 @@ class TabTitle extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 12, 4, 6),
       child: Row(
         children: [
+          if (onBack != null) ...[
+            Pressable(key: const Key('title-back'), onTap: onBack, semanticLabel: 'Back to Path', child: SizedBox(width: 40, height: 40, child: Center(child: Sym('arrow_back', size: 24, color: context.p.ink)))),
+            const SizedBox(width: 4),
+          ],
           Expanded(child: Semantics(header: true, child: Text(title, style: AppText.h1(color: context.p.ink)))),
           ...actions,
         ],

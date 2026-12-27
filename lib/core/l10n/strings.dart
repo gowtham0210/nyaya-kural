@@ -35,6 +35,17 @@ class AppLanguage {
   final bool available;
 }
 
+/// How the app says hello in each language. The language screen greets in the language the learner has picked, so the
+/// greeting follows the choice. Tamil is ready here for when it becomes selectable; it is not offered before it is complete.
+const Map<String, String> _greetings = {
+  'en': 'Hi',
+  'hi': 'नमस्ते',
+  'ta': 'வணக்கம்',
+};
+
+/// The greeting for a language code (English for any language without one).
+String greetingFor(String code) => _greetings[code] ?? _greetings['en']!;
+
 const List<AppLanguage> appLanguages = [
   AppLanguage('en', 'English', 'English', 'Questions and explanations in English', true),
   AppLanguage('hi', 'Hindi', 'हिंदी', 'Menus and rights packs in Hindi; legal terms in both', true),
@@ -120,7 +131,7 @@ const Map<String, String> _hi = {
   'Your collection': 'आपका संग्रह',
   'Achievements': 'उपलब्धियाँ',
   // Onboarding
-  'Namaste! Which language do you want to learn in?': 'नमस्ते! आप किस भाषा में सीखना चाहते हैं?',
+  'Which language do you want to learn in?': 'आप किस भाषा में सीखना चाहते हैं?',
   'What are you preparing for?': 'आप किसकी तैयारी कर रहे हैं?',
   'Learn Indian law 5 minutes a day': 'रोज़ 5 मिनट में भारतीय कानून सीखें',
   // Quiz

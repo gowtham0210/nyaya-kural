@@ -1,0 +1,287 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:go_router/go_router.dart';
+import 'package:nyaya_kural/app/app.dart';
+import 'package:nyaya_kural/app/router.dart';
+import 'package:nyaya_kural/app/routes.dart';
+import 'package:nyaya_kural/data/remote/backend_auth.dart';
+import 'package:nyaya_kural/data/remote/google_auth.dart';
+import 'package:nyaya_kural/data/remote/token_store.dart';
+import 'package:nyaya_kural/data/repositories/content_source.dart';
+import 'package:nyaya_kural/state/app_state.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class FakeGoogle implements GoogleIdTokenSource {
+  FakeGoogle(this.result);
+  GoogleIdResult result;
+  Completer<void>? gate;
+  int calls = 0;
+  @override
+  Future<GoogleIdResult> fetch() async {
+    calls++;
+    if (gate != null) await gate!.future;
+    return result;
+  }
+}
+
+const _token = 'google-id-token-aaaaaaaaaaaaaaaaaaaa';
+
+void main() {
+  final content = const MockContentSource().loadSync();
+  late List<({String path, Map body})> posts;
+  late MemoryTokenStore store;
+  late GoRouter router;
+  late FakeGoogle google;
+  // What POST /auth/google answers.
+  late http.Response Function() googleReply;
+
+  http.Response reply(Map data, [int status = 200]) =>
+      http.Response(jsonEncode({'success': true, 'data': data}), status, headers: {'content-type': 'application/json'});
+  http.Response fail(String code, int status) => http.Response(
+    jsonEncode({
+      'success': false,
+      'error': {'code': code, 'message': 'x'},
+    }),
+    status,
+    headers: {'content-type': 'application/json'},
+  );
+  Map session({bool isNewUser = false, bool linked = false, bool pwRemoved = false}) => {
+    'user': {'id': 'u-google', 'email': 'asha@gmail.com', 'role': 'learner', 'isAnonymous': false},
+    'accessToken': 'access-1',
+    'refreshToken': 'refresh-1',
+    'expiresIn': 900,
+    'isNewUser': isNewUser,
+    'accountLinked': linked,
+    'passwordRemoved': pwRemoved,
+  };
+
+  Future<void> open(WidgetTester t, String route, {bool enabled = true}) async {
+    posts = [];
+    store = MemoryTokenStore();
+    google = FakeGoogle(const GoogleIdToken(_token));
+    googleReply = () => reply(session());
+    SharedPreferences.setMockInitialValues({'settings_v1': '{"onboarded":true}'});
+    final p = await SharedPreferences.getInstance();
+    final client = MockClient((req) async {
+      final path = req.url.path.replaceFirst('/api/v1', '');
+      if (req.method == 'POST') {
+        posts.add((path: path, body: req.body.isEmpty ? {} : jsonDecode(req.body) as Map));
+        if (path == '/auth/google') return googleReply();
+      }
+      return reply({});
+    });
+    BackendAuth.instance = BackendAuth(client: client, store: store, baseUrl: 'http://api.test/api/v1');
+    t.view.physicalSize = const Size(390, 1000);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    router = createRouter(initialLocation: route);
+    await t.pumpWidget(
+      ProviderScope(
+        key: UniqueKey(),
+        overrides: [
+          prefsProvider.overrideWithValue(p),
+          contentProvider.overrideWithValue(content),
+          noDemoDataProvider.overrideWith((ref) => true),
+          googleIdTokenSourceProvider.overrideWithValue(google),
+          googleSignInEnabledProvider.overrideWithValue(enabled),
+        ],
+        child: NyayaKuralApp(router: router),
+      ),
+    );
+    await t.pump(const Duration(milliseconds: 500));
+    // Home (reached after a sign-in) overflows in this narrow window; that is not what is checked here.
+    final prev = FlutterError.onError;
+    FlutterError.onError = (d) {
+      if (!d.exceptionAsString().contains('overflowed')) prev?.call(d);
+    };
+    addTearDown(() => FlutterError.onError = prev);
+  }
+
+  Future<void> settle(WidgetTester t) async {
+    for (var i = 0; i < 8; i++) {
+      await t.pump(const Duration(milliseconds: 300));
+    }
+  }
+
+  Future<void> tapGoogle(WidgetTester t) async {
+    final b = find.text('Continue with Google');
+    await t.ensureVisible(b);
+    await t.pump();
+    await t.tap(b);
+    await settle(t);
+  }
+
+  String where() => router.routerDelegate.currentConfiguration.last.matchedLocation;
+  List<({String path, Map body})> googlePosts() => posts.where((p) => p.path == '/auth/google').toList();
+
+  for (final screen in [R.signIn, R.signUp]) {
+    testWidgets('$screen shows Continue with Google', (t) async {
+      await open(t, screen);
+      expect(find.text('Continue with Google'), findsOneWidget);
+    });
+  }
+
+  testWidgets('existing Google user: the ID token goes to /auth/google, the session is stored and Home opens', (t) async {
+    await open(t, R.signIn);
+    await tapGoogle(t);
+    final g = googlePosts();
+    expect(g.length, 1);
+    expect(g.single.body, {'idToken': _token});
+    expect(BackendAuth.instance.signedIn, isTrue);
+    expect(BackendAuth.instance.userId, 'u-google');
+    expect(BackendAuth.instance.email, 'asha@gmail.com');
+    // The refresh token is persisted the same way a password sign-in does it; the access token only lives in memory.
+    final saved = jsonDecode(store.value!) as Map;
+    expect(saved['refreshToken'], 'refresh-1');
+    expect(saved.containsKey('accessToken'), isFalse);
+    expect(await BackendAuth.instance.token(), 'access-1');
+    expect(where(), R.home);
+  });
+
+  testWidgets('new Google user (from sign-up) continues with the onboarding steps instead of Home', (t) async {
+    await open(t, R.signUp);
+    googleReply = () => reply(session(isNewUser: true), 201);
+    await tapGoogle(t);
+    expect(BackendAuth.instance.signedIn, isTrue);
+    expect(where(), R.reminders);
+  });
+
+  testWidgets('linking to an existing account says so', (t) async {
+    await open(t, R.signIn);
+    googleReply = () => reply(session(linked: true));
+    await tapGoogle(t);
+    expect(find.text('Google is now linked to your existing account.'), findsOneWidget);
+    expect(where(), R.home);
+  });
+
+  testWidgets('a removed password is explained', (t) async {
+    await open(t, R.signIn);
+    googleReply = () => reply(session(linked: true, pwRemoved: true));
+    await tapGoogle(t);
+    expect(
+      find.text(
+        'This account is now linked to Google, and its old password no longer works. From now on, sign in with Continue with Google.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('reset', findRichText: true), findsNothing); // no recovery is promised
+    expect(find.textContaining('password again'), findsNothing);
+    expect(BackendAuth.instance.signedIn, isTrue);
+  });
+
+  testWidgets('cancelling Google does nothing: no request, no message, still on the screen', (t) async {
+    await open(t, R.signIn);
+    google.result = const GoogleCancelled();
+    await tapGoogle(t);
+    expect(google.calls, 1);
+    expect(googlePosts(), isEmpty);
+    expect(BackendAuth.instance.signedIn, isFalse);
+    expect(where(), R.signIn);
+    expect(find.textContaining('Google sign-in'), findsNothing);
+  });
+
+  testWidgets('no Web client id in the build: a clear message and no request', (t) async {
+    await open(t, R.signIn);
+    google.result = const GoogleNotConfigured();
+    await tapGoogle(t);
+    expect(find.text('Google sign-in is not available yet. Use your email and password.'), findsOneWidget);
+    expect(googlePosts(), isEmpty);
+    expect(where(), R.signIn);
+  });
+
+  testWidgets('a Google failure on the device is shown', (t) async {
+    await open(t, R.signIn);
+    google.result = const GoogleFailed('Google sign-in did not complete. Please try again.');
+    await tapGoogle(t);
+    expect(find.text('Google sign-in did not complete. Please try again.'), findsOneWidget);
+    expect(googlePosts(), isEmpty);
+  });
+
+  for (final c in {
+    'INVALID_GOOGLE_TOKEN': ('Google sign-in could not be verified. Please try again.', 401),
+    'GOOGLE_TOKEN_EXPIRED': ('The Google sign-in expired. Please try again.', 401),
+    'GOOGLE_AUTH_NOT_CONFIGURED': ('Google sign-in is not available yet. Use your email and password.', 503),
+    'GOOGLE_EMAIL_NOT_VERIFIED': ('Your Google email address is not verified, so it cannot be used to sign in.', 403),
+    'RATE_LIMITED': ('Too many requests. Please wait a moment and try again.', 429),
+  }.entries) {
+    testWidgets('backend ${c.key}: friendly message, nobody is signed in', (t) async {
+      await open(t, R.signIn);
+      googleReply = () => fail(c.key, c.value.$2);
+      await tapGoogle(t);
+      expect(find.text(c.value.$1), findsOneWidget);
+      expect(BackendAuth.instance.signedIn, isFalse);
+      expect(store.value, isNull);
+      expect(where(), R.signIn);
+    });
+  }
+
+  testWidgets('a server error and an unreachable server are reported without signing in', (t) async {
+    await open(t, R.signIn);
+    googleReply = () => fail('INTERNAL', 500);
+    await tapGoogle(t);
+    expect(find.text('The server had a problem. Please try again shortly.'), findsOneWidget);
+    expect(BackendAuth.instance.signedIn, isFalse);
+
+    googleReply = () => throw http.ClientException('offline');
+    await t.pump(const Duration(seconds: 6)); // let the first message go
+    await tapGoogle(t);
+    expect(find.text('Cannot reach the server. Check your connection and try again.'), findsOneWidget);
+    expect(BackendAuth.instance.signedIn, isFalse);
+  });
+
+  testWidgets('tapping repeatedly sends one request', (t) async {
+    await open(t, R.signIn);
+    google.gate = Completer<void>();
+    final b = find.text('Continue with Google');
+    await t.ensureVisible(b);
+    await t.pump();
+    await t.tap(b);
+    await t.pump();
+    expect(find.text('Connecting to Google…'), findsOneWidget);
+    await t.tap(find.text('Connecting to Google…'), warnIfMissed: false);
+    await t.tap(find.text('Connecting to Google…'), warnIfMissed: false);
+    await t.pump();
+    google.gate!.complete();
+    await settle(t);
+    expect(google.calls, 1);
+    expect(googlePosts().length, 1);
+  });
+
+  testWidgets('the button works again after a failed attempt', (t) async {
+    await open(t, R.signIn);
+    googleReply = () => fail('INVALID_GOOGLE_TOKEN', 401);
+    await tapGoogle(t);
+    expect(find.text('Continue with Google'), findsOneWidget);
+    await t.pump(const Duration(seconds: 6));
+    googleReply = () => reply(session());
+    await tapGoogle(t);
+    expect(googlePosts().length, 2);
+    expect(BackendAuth.instance.signedIn, isTrue);
+  });
+
+  test('with no Web client id in the build, the device source reports not configured and never calls Google', () async {
+    expect(googleWebClientId, isEmpty); // the id is only ever given with --dart-define
+    expect(await const DeviceGoogleIdTokenSource().fetch(), isA<GoogleNotConfigured>());
+  });
+
+  testWidgets('switched off in the build: sign-in keeps the not-available button, sign-up has none', (t) async {
+    await open(t, R.signIn, enabled: false);
+    final b = find.text('Continue with Google');
+    await t.ensureVisible(b);
+    await t.pump();
+    await t.tap(b);
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('Google sign-in is not available yet. Use your email and password.'), findsOneWidget);
+    expect(google.calls, 0);
+    expect(googlePosts(), isEmpty);
+    router.go(R.signUp);
+    await settle(t);
+    expect(find.text('Continue with Google'), findsNothing);
+  });
+}

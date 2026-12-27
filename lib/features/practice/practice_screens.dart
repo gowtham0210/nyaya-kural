@@ -16,8 +16,12 @@ import '../../core/widgets/progress.dart';
 import '../../core/widgets/scaffolds.dart';
 import '../../core/widgets/surfaces.dart';
 import '../../core/widgets/sym.dart';
+import '../../data/models/learning.dart';
+import '../../data/repositories/content_source.dart';
 import '../../state/app_state.dart';
 import '../../state/progress_state.dart';
+import '../../state/quiz_state.dart';
+import '../../state/subject_progress.dart';
 import '../home/home_widgets.dart' show QuickTile;
 import '../quiz/quiz_plans.dart';
 
@@ -38,7 +42,7 @@ class PracticeScreen extends ConsumerWidget {
     final subjects = [...c.subjects]..sort((a, b) {
         final ra = a.examRelevance.contains(s.goalId) ? 0 : 1;
         final rb = b.examRelevance.contains(s.goalId) ? 0 : 1;
-        return ra != rb ? ra.compareTo(rb) : b.mastery.compareTo(a.mastery);
+        return ra != rb ? ra.compareTo(rb) : subjectProgress(c, prog, b).mastery.compareTo(subjectProgress(c, prog, a).mastery);
       });
     final mock = c.exams.isEmpty ? null : c.exams.first;
     return Scaffold(
@@ -141,11 +145,14 @@ class PracticeScreen extends ConsumerWidget {
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(sub.title, style: AppText.heading(15, color: p.ink)),
                       const SizedBox(height: 6),
-                      Row(children: [
-                        Expanded(child: BarProgress(value: sub.mastery, height: 6, color: sub.mastery >= 0.7 ? AppColors.mint : AppColors.yellow)),
-                        const SizedBox(width: 10),
-                        Text('${(sub.mastery * 100).round()}%', style: AppText.caption(color: p.muted)),
-                      ]),
+                      Builder(builder: (context) {
+                        final m = subjectProgress(c, prog, sub).mastery;
+                        return Row(children: [
+                          Expanded(child: BarProgress(value: m, height: 6, color: m >= 0.7 ? AppColors.mint : AppColors.yellow)),
+                          const SizedBox(width: 10),
+                          Text('${(m * 100).round()}%', style: AppText.caption(color: p.muted)),
+                        ]);
+                      }),
                     ]),
                   ),
                   const SizedBox(width: 6),
@@ -232,7 +239,8 @@ class SubjectScreen extends ConsumerWidget {
     final sub = c.subject(subjectId);
     if (sub == null) return Scaffold(body: EmptyState(title: 'Subject not found', action: 'Back', onAction: () => context.pop()));
     final qs = c.subjectQuestions(sub.id);
-    final doneUnits = sub.units.where((u) => u.complete).length;
+    final sp = subjectProgress(c, ref.watch(progressProvider), sub);
+    final doneUnits = sp.doneUnits;
     final act = c.act(sub.id);
     final full = qs.length;
     return PageScaffold(
@@ -250,11 +258,11 @@ class SubjectScreen extends ConsumerWidget {
           const SizedBox(height: 16),
           AppCard(
             child: Row(children: [
-              Ring(value: sub.mastery, size: 64, stroke: 7, color: sub.mastery >= 0.7 ? AppColors.mint : AppColors.yellow, track: p.border, child: Text('${(sub.mastery * 100).round()}%', style: AppText.heading(15, color: p.ink))),
+              Ring(value: sp.mastery, size: 64, stroke: 7, color: sp.mastery >= 0.7 ? AppColors.mint : AppColors.yellow, track: p.border, child: Text('${(sp.mastery * 100).round()}%', style: AppText.heading(15, color: p.ink))),
               const SizedBox(width: 14),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('$doneUnits of ${sub.units.length} units complete', style: AppText.heading(15, color: p.ink)),
-                Text('$full questions in this set · ${(sub.accuracy * 100).round()}% accuracy', style: AppText.small(color: p.muted, w: FontWeight.w400)),
+                Text(sp.lessonsTotal == 0 ? '$full questions in this set' : '${sp.lessonsDone} of ${sp.lessonsTotal} lessons done · $full questions in this set', style: AppText.small(color: p.muted, w: FontWeight.w400)),
               ])),
             ]),
           ),
@@ -271,7 +279,7 @@ class SubjectScreen extends ConsumerWidget {
           const SizedBox(height: 22),
           const SectionHeader('Units'),
           const SizedBox(height: 8),
-          for (final u in sub.units) ...[
+          for (final u in sp.units) ...[
             AppCard(
               onTap: () {
                 final ch = c.chapterOfSubject(sub.id);
@@ -349,11 +357,7 @@ class _MistakesState extends ConsumerState<MistakesScreen> {
     final ck = all.where((m) => m.status == 'checking').length;
     final fx = all.where((m) => m.status == 'fixed').length;
     final shown = [for (final m in all) if (filter == 'all' ? m.status != 'fixed' || true : m.status == filter) m];
-    final bySubject = <String, List<MistakeEntry>>{};
-    for (final m in shown) {
-      final q = c.question(m.questionId);
-      if (q != null && q.hasAnswer) bySubject.putIfAbsent(q.subjectId, () => []).add(m);
-    }
+    final groups = _groupBySource(c, [for (final m in shown) if (c.question(m.questionId) != null) m]);
     return PageScaffold(
       title: context.t('Mistakes notebook'),
       bottom: prog.toReview == 0 ? null : AppButton('Review ${prog.toReview > 3 ? 3 : prog.toReview} now', onPressed: () => context.push(R.review)),
@@ -365,7 +369,7 @@ class _MistakesState extends ConsumerState<MistakesScreen> {
               Row(children: [
                 const Pic(Img.reviewMistakes, size: 60),
                 const SizedBox(width: 12),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${prog.toReview} to review', style: AppText.heading(22, color: p.ink)), Text('${prog.mistakes.where((m) => m.when == 'today' || m.when.contains('days')).length.clamp(0, 99)} this week · each fix earns +5 XP', style: AppText.small(color: p.muted, w: FontWeight.w400))])),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('${prog.toReview} to review', style: AppText.heading(22, color: p.ink)), Text('${prog.mistakes.where(_withinWeek).length.clamp(0, 99)} this week · each fix earns +5 XP', style: AppText.small(color: p.muted, w: FontWeight.w400))])),
               ]),
             ]),
           ),
@@ -383,18 +387,21 @@ class _MistakesState extends ConsumerState<MistakesScreen> {
             ]),
           ),
           const SizedBox(height: 14),
-          if (bySubject.isEmpty) const Padding(padding: EdgeInsets.only(top: 40), child: EmptyState(title: 'Nothing here', message: 'Wrong answers from quizzes are saved here automatically.', asset: Img.owlCelebrate)),
-          for (final e in bySubject.entries) ...[
+          if (groups.isEmpty) const Padding(padding: EdgeInsets.only(top: 40), child: EmptyState(title: 'Nothing here', message: 'Wrong answers from quizzes are saved here automatically.', asset: Img.owlCelebrate)),
+          for (final g in groups) ...[
             Padding(
               padding: const EdgeInsets.only(bottom: 8, top: 6),
               child: Row(children: [
-                SubjectMark(c.subject(e.key)?.code ?? '', size: 28),
+                SubjectMark(g.code, size: 28),
                 const SizedBox(width: 8),
-                Expanded(child: Text(c.subject(e.key)?.title ?? e.key, style: AppText.heading(14, color: p.ink))),
-                Text('${e.value.length}', style: AppText.small(color: p.muted)),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(g.title, style: AppText.heading(14, color: p.ink)),
+                  if (g.subtitle.isNotEmpty) Text(g.subtitle, style: AppText.caption(color: p.muted, w: FontWeight.w500)),
+                ])),
+                Text('${g.entries.length}', style: AppText.small(color: p.muted)),
               ]),
             ),
-            for (final m in e.value) _MistakeRow(m, onTap: () => _detail(context, m)),
+            for (final m in g.entries) _MistakeRow(m, onTap: () => _detail(context, m)),
           ],
           const SizedBox(height: 12),
         ],
@@ -402,10 +409,45 @@ class _MistakesState extends ConsumerState<MistakesScreen> {
     );
   }
 
+  /// A question whose answer this device does not hold (the backend marks it): the learner sees the question and can try it
+  /// again, and the backend marks that attempt. The answer is never stored here.
+  void _detailWithoutAnswer(BuildContext context, MistakeEntry m, Question q) {
+    showAppSheet<void>(
+      context,
+      builder: (ctx) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TagChip(q.topic),
+            const SizedBox(height: 10),
+            Text(q.stem, style: AppText.heading(17, w: FontWeight.w700, color: ctx.p.ink, height: 1.4)),
+            const SizedBox(height: 12),
+            for (final (i, o) in q.options.indexed) OptionTile(letter: String.fromCharCode(65 + i), text: o, state: OptionState.idle),
+            const SizedBox(height: 16),
+            Row(children: [
+              Expanded(child: AppButton('Remove', kind: BtnKind.outline, height: 48, onPressed: () {
+                ref.read(progressProvider.notifier).removeMistake(q.id);
+                Navigator.pop(ctx);
+                showToast(context, 'Removed from notebook', icon: 'delete');
+              })),
+              const SizedBox(width: 10),
+              Expanded(child: AppButton('Try again', height: 48, onPressed: () {
+                Navigator.pop(ctx);
+                launchQuiz(context, ref, QuizConfig(kind: QuizKind.review, title: 'Fix this mistake', chip: 'Mistakes · Try again', questionIds: [q.id], backRoute: R.mistakes, xpPerCorrect: 5, minutes: 1));
+              })),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _detail(BuildContext context, MistakeEntry m) {
     final c = ref.read(contentProvider);
     final q = c.question(m.questionId);
-    if (q == null || !q.hasAnswer) return;
+    if (q == null) return;
+    if (!q.hasAnswer) return _detailWithoutAnswer(context, m, q);
     showAppSheet<void>(
       context,
       builder: (ctx) => SingleChildScrollView(
@@ -444,6 +486,53 @@ class _MistakesState extends ConsumerState<MistakesScreen> {
   }
 }
 
+/// One section of the Mistakes notebook: the daily quiz, one lesson, or practice.
+class _MistakeGroup {
+  _MistakeGroup(this.title, this.subtitle, this.code);
+  final String title;
+  final String subtitle;
+  final String code;
+  final entries = <MistakeEntry>[];
+}
+
+/// Files the mistakes by where they happened: the daily quiz first, then each lesson (in path order, with its chapter),
+/// then practice. A lesson that no longer exists in the content falls back to practice.
+List<_MistakeGroup> _groupBySource(AppContent c, List<MistakeEntry> list) {
+  final daily = _MistakeGroup('Daily quiz', 'Questions from the daily quiz', 'DQ');
+  final practice = _MistakeGroup('Practice', 'Practice sets, subjects and battles', 'PR');
+  final lessons = <String, _MistakeGroup>{};
+  for (final m in list) {
+    final l = m.kind == MistakeEntry.mistakeLesson && m.lessonId != null ? c.lesson(m.lessonId!) : null;
+    if (m.kind == MistakeEntry.mistakeDaily) {
+      daily.entries.add(m);
+    } else if (l != null) {
+      final ch = c.chapter(l.chapterId);
+      final sub = ch == null ? null : c.subject(ch.subjectId);
+      lessons.putIfAbsent(l.id, () => _MistakeGroup('Lesson ${l.number} · ${l.title}', ch?.title ?? '', sub?.code ?? 'LS')).entries.add(m);
+    } else {
+      practice.entries.add(m);
+    }
+  }
+  int order(String id) {
+    final l = c.lesson(id);
+    final ci = c.chapters.indexWhere((ch) => ch.id == l?.chapterId);
+    return (ci < 0 ? 999 : ci) * 100 + (l?.number ?? 0);
+  }
+
+  final keys = lessons.keys.toList()..sort((a, b) => order(a).compareTo(order(b)));
+  return [
+    if (daily.entries.isNotEmpty) daily,
+    for (final k in keys) lessons[k]!,
+    if (practice.entries.isNotEmpty) practice,
+  ];
+}
+
+bool _withinWeek(MistakeEntry m) {
+  final t = m.at == null ? null : DateTime.tryParse(m.at!);
+  if (t == null) return m.when == 'today' || m.when.contains('days');
+  return DateTime.now().difference(t).inDays < 7;
+}
+
 class _MistakeRow extends ConsumerWidget {
   const _MistakeRow(this.m, {required this.onTap});
   final MistakeEntry m;
@@ -470,7 +559,7 @@ class _MistakeRow extends ConsumerWidget {
             const SizedBox(width: 6),
             Text(label, style: AppText.caption(color: color)),
             const Spacer(),
-            Text(m.when, style: AppText.caption(color: p.muted, w: FontWeight.w500)),
+            Text(m.whenLabel(), style: AppText.caption(color: p.muted, w: FontWeight.w500)),
           ]),
           const SizedBox(height: 6),
           Text(q.stem, maxLines: 2, overflow: TextOverflow.ellipsis, style: AppText.body(15, w: FontWeight.w600, color: p.ink, height: 1.35)),

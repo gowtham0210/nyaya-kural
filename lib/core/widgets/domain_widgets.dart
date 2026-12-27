@@ -38,7 +38,7 @@ class HeaderStats extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(16, 10, 8, 0),
       child: Row(
         children: [
-          Pressable(onTap: () => context.go(R.profile), semanticLabel: 'Profile', child: Avatar(user.name, size: 40)),
+          Pressable(onTap: () => context.go(R.profile), semanticLabel: 'Profile', child: Avatar(user.name, size: 40, imageUrl: user.pictureUrl)),
           const SizedBox(width: 10),
           Pressable(
             onTap: () => leagueLocked ? showToast(context, 'Finish lesson 1 to unlock leagues', icon: 'lock') : context.go(R.arena),

@@ -5,73 +5,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/routes.dart';
 import '../../core/constants/assets.dart';
 import '../../core/motion/motion.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
+import '../../core/widgets/feedback.dart';
 import '../../core/widgets/media.dart';
 import '../../core/widgets/pressable.dart';
 import '../../core/widgets/progress.dart';
 import '../../core/widgets/scaffolds.dart';
-import '../../core/widgets/surfaces.dart';
 import '../../core/widgets/sym.dart';
 import '../../data/models/learning.dart';
 import '../../state/app_state.dart';
+import '../../state/server_sync.dart';
 import '../../state/progress_state.dart';
+import '../home/reward_chest.dart';
 import 'lesson_sheet.dart';
-
-/// "Full path": every chapter with progress.
-class LearnScreen extends ConsumerWidget {
-  const LearnScreen({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final c = ref.watch(contentProvider);
-    final prog = ref.watch(progressProvider);
-    final p = context.p;
-    return PageScaffold(
-      title: 'Learning path',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Short lessons, five questions each. Every answer cites the section.', style: AppText.bodyText(color: p.muted)),
-          const SizedBox(height: 16),
-          for (final ch in c.chapters) ...[
-            Builder(builder: (context) {
-              final sub = c.subject(ch.subjectId)!;
-              final done = ch.lessons.where((l) => prog.completedLessons.contains(l.id)).length;
-              return AppCard(
-                onTap: () => context.push(R.chapter(ch.id)),
-                padding: const EdgeInsets.all(14),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    SubjectMark(sub.code, size: 48),
-                    const SizedBox(width: 12),
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(ch.part, style: AppText.caption(color: p.muted, w: FontWeight.w500)), Text(ch.title, style: AppText.heading(17, color: p.ink))])),
-                    if (done == ch.lessons.length)
-                      Container(width: 28, height: 28, decoration: const BoxDecoration(color: AppColors.mint, shape: BoxShape.circle), child: const Sym('check', size: 18, color: Colors.white))
-                    else if (done > 0)
-                      Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: BoxDecoration(color: p.primaryTint, borderRadius: BorderRadius.circular(999)), child: Text('Continue', style: AppText.caption(color: p.primaryText)))
-                    else
-                      Sym('chevron_right', size: 22, color: p.iconMuted),
-                  ]),
-                  const SizedBox(height: 12),
-                  Row(children: [
-                    Expanded(child: BarProgress(value: done / ch.lessons.length, height: 8, color: done == ch.lessons.length ? AppColors.mint : AppColors.primary)),
-                    const SizedBox(width: 10),
-                    Text('$done/${ch.lessons.length} lessons', style: AppText.caption(color: p.muted)),
-                  ]),
-                ]),
-              );
-            }).animate(delay: (80 * c.chapters.indexOf(ch)).ms).fadeIn(duration: 350.ms).slideY(begin: 0.12, curve: Curves.easeOutCubic),
-            const SizedBox(height: 10),
-          ],
-        ],
-      ),
-    );
-  }
-}
 
 /// Winding lesson path for one chapter.
 class ChapterScreen extends ConsumerStatefulWidget {
@@ -219,15 +168,74 @@ class _ChapterState extends ConsumerState<ChapterScreen> with SingleTickerProvid
                     _label(context, ch.lessons[i], stateIn(shown, i), xAt(i), i * rowH + 6, w),
                   ],
                   Positioned(
-                    left: w / 2 - 40,
+                    left: w / 2 - 80,
+                    width: 160,
                     top: n * rowH + 4,
-                    child: Pic(Img.rewardChest, size: 80).animate(onPlay: (c) => c.repeat(reverse: true)).moveY(begin: 0, end: -6, duration: 1100.ms, curve: Curves.easeInOut),
+                    child: _ChapterChest(
+                      // The chest opens up once every lesson is done (after the last tick has finished animating).
+                      unlocked: n > 0 && shown.length == n && !animating,
+                      opened: prog.claimedChests.contains(ch.id),
+                      lessons: n,
+                      onTap: () => _tapChest(ch, unlocked: n > 0 && target.length == n),
+                    ),
                   ),
                 ],
               ),
             );
           })),
         ],
+      ),
+    );
+  }
+
+  bool _claiming = false;
+
+  /// The chest at the end of the path: locked until every lesson is done, then it can be opened once for coins.
+  Future<void> _tapChest(Chapter ch, {required bool unlocked}) async {
+    final prog = ref.read(progressProvider);
+    if (prog.claimedChests.contains(ch.id)) {
+      showToast(context, 'You already opened this chest', icon: 'redeem');
+      return;
+    }
+    if (!unlocked) {
+      showToast(context, 'Finish all ${ch.lessons.length} lessons to open this chest', icon: 'lock');
+      return;
+    }
+    if (_claiming) return;
+    _claiming = true;
+    // The backend decides: whether the chapter is finished, how many coins, and that it is paid once.
+    final r = await ref.read(serverSyncProvider.notifier).claimChapterChest(ch.id);
+    _claiming = false;
+    if (!mounted) return;
+    switch (r.state) {
+      case 'already':
+        ref.read(progressProvider.notifier).claimChapterChest(ch.id);
+        showToast(context, 'You already opened this chest', icon: 'redeem');
+        return;
+      case 'locked':
+        showToast(context, 'Finish all ${ch.lessons.length} lessons online to open this chest', icon: 'lock');
+        return;
+      case 'off':
+        showToast(context, 'Chest rewards are not active yet', icon: 'redeem');
+        return;
+      case 'offline' || 'unknown':
+        showToast(context, 'Could not open the chest. Check your connection and try again', icon: 'redeem');
+        return;
+    }
+    final coins = r.coins;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => ChestOpenDialog(
+        coins: coins,
+        title: 'Chapter complete!',
+        onCollect: () {
+          // Paid once: the chest is marked opened in the same step as the coins are credited.
+          if (ref.read(progressProvider.notifier).claimChapterChest(ch.id)) {
+            ref.read(userProvider.notifier).applyProgress(coins: coins);
+          }
+          Navigator.pop(ctx);
+        },
       ),
     );
   }
@@ -259,6 +267,52 @@ class _ChapterState extends ConsumerState<ChapterScreen> with SingleTickerProvid
             ],
           ).animate(delay: (90 * (l.number)).ms).fadeIn(duration: 350.ms).slideX(begin: right ? -0.1 : 0.1),
         ),
+      ),
+    );
+  }
+}
+
+/// The reward chest at the end of a chapter's lesson path.
+class _ChapterChest extends StatelessWidget {
+  const _ChapterChest({required this.unlocked, required this.opened, required this.lessons, required this.onTap});
+  final bool unlocked, opened;
+  final int lessons;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.p;
+    Widget chest = const Pic(Img.rewardChest, size: 80);
+    final String label;
+    final Color color;
+    if (opened) {
+      chest = Opacity(opacity: 0.55, child: chest);
+      label = 'Chest opened';
+      color = p.muted;
+    } else if (unlocked) {
+      chest = chest.animate(onPlay: (c) => c.repeat(reverse: true)).moveY(begin: 0, end: -6, duration: 1100.ms, curve: Curves.easeInOut);
+      label = 'Tap to open your reward';
+      color = p.primary;
+    } else {
+      chest = ColorFiltered(colorFilter: const ColorFilter.mode(Color(0xFF9A98AA), BlendMode.modulate), child: Opacity(opacity: 0.6, child: chest));
+      label = 'Finish all $lessons lessons to open';
+      color = p.muted;
+    }
+    return Semantics(
+      button: true,
+      label: opened ? 'Reward chest, opened' : (unlocked ? 'Reward chest, tap to open' : 'Reward chest, locked until all lessons are done'),
+      child: Pressable(
+        key: const ValueKey('chapter-chest'),
+        onTap: onTap,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
+            chest,
+            if (opened) const Positioned(right: 4, bottom: 0, child: Sym('check_circle', size: 24, color: AppColors.mint, fill: true)),
+            if (!unlocked && !opened) Sym('lock', size: 26, color: p.ink),
+          ]),
+          const SizedBox(height: 4),
+          Text(label, textAlign: TextAlign.center, style: AppText.small(color: color, w: FontWeight.w600)),
+        ]),
       ),
     );
   }

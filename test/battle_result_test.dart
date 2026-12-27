@@ -60,48 +60,54 @@ void main() {
     }
   }
 
-  testWidgets('win: dark green theme copy, both names and scores, real rewards', (t) async {
+  testWidgets('win: verdict copy, both names and scores, real rewards', (t) async {
     await show(t, battle(rounds: [round(12, 4, true), round(11, 0, true), round(0, 10, false)], outcome: 'win', xp: 40, coins: 6));
-    expect(find.text('YOU WON!'), findsOneWidget);
+    expect(find.text('You won'), findsOneWidget);
     expect(find.text('WINNER'), findsOneWidget);
+    expect(find.byKey(const Key('battle-score-label')), findsOneWidget, reason: 'the two numbers are labelled as the score');
+    expect(find.text('SCORE'), findsOneWidget);
     expect(find.text('Meera Rao'), findsOneWidget);
     expect(find.text('23'), findsOneWidget);
     expect(find.text('14'), findsOneWidget);
     expect(find.text('+40 XP'), findsOneWidget);
     expect(find.text('+6 coins'), findsOneWidget);
-    expect(find.text('Keep practising. Your next victory is waiting!'), findsNothing);
+    expect(find.text('Review it, then come back stronger'), findsNothing);
     expect(find.text('Correct'), findsOneWidget);
     expect(find.text('67%'), findsOneWidget);
-    expect(find.text('PLAY AGAIN'), findsOneWidget);
-    expect(find.text('BACK TO BATTLE'), findsOneWidget);
-    expect(find.text('HOME'), findsOneWidget);
+    expect(find.text('Play again'), findsOneWidget);
+    expect(find.text('Back to Arena'), findsOneWidget);
+    expect(find.text('Home'), findsNothing, reason: 'Play again and Back to Arena are the only actions');
+    final a = t.getRect(find.byKey(const Key('battle-play-again'))), b = t.getRect(find.byKey(const Key('battle-back-arena')));
+    expect((a.center.dy - b.center.dy).abs(), lessThan(1), reason: 'side by side on one line');
+    expect((a.width - b.width).abs(), lessThan(1), reason: 'balanced');
+    expect(a.right, lessThan(b.left));
   });
 
-  testWidgets('loss: defeated copy, motivating message, no invented rewards', (t) async {
+  testWidgets('loss: adjourned copy, motivating message, no invented rewards', (t) async {
     await show(t, battle(rounds: [round(0, 12, false), round(5, 8, true)], outcome: 'loss'));
-    expect(find.text('YOU LOST!'), findsOneWidget);
-    expect(find.text('DEFEATED'), findsOneWidget);
-    expect(find.text('Keep practising. Your next victory is waiting!'), findsOneWidget);
+    expect(find.text('Case adjourned'), findsOneWidget);
+    expect(find.text('WINNER'), findsOneWidget, reason: 'the opponent won');
+    expect(find.text('Review it, then come back stronger'), findsOneWidget);
     expect(find.text('No rewards were paid for this match.'), findsOneWidget);
-    expect(find.text('REMATCH'), findsOneWidget);
+    expect(find.text('Rematch'), findsOneWidget);
   });
 
   testWidgets('draw: draw copy with both scores', (t) async {
     await show(t, battle(rounds: [round(10, 10, true)], outcome: 'draw'));
-    expect(find.text("IT'S A DRAW!"), findsOneWidget);
-    expect(find.text('DRAW'), findsOneWidget);
+    expect(find.text('Matter settled'), findsOneWidget);
+    expect(find.text('WINNER'), findsNothing, reason: 'nobody wins a draw');
     expect(find.text('10'), findsNWidgets(2));
   });
 
   testWidgets('the outcome follows the backend verdict for online matches, not a local guess', (t) async {
     // Scores say 5 vs 0, but the backend decided it was a loss (e.g. forfeit): the screen follows the backend.
     await show(t, battle(rounds: [round(5, 0, true)], outcome: 'loss'));
-    expect(find.text('YOU LOST!'), findsOneWidget);
+    expect(find.text('Case adjourned'), findsOneWidget);
   });
 
   testWidgets('practice match says it pays nothing', (t) async {
     await show(t, battle(rounds: [round(10, 3, true)], online: false));
-    expect(find.text('YOU WON!'), findsOneWidget);
+    expect(find.text('You won'), findsOneWidget);
     expect(find.text('Practice match · no XP, no ranking'), findsOneWidget);
   });
 
@@ -120,17 +126,16 @@ void main() {
     }
   }
 
-  testWidgets('HOME clears the battle and goes home', (t) async {
+  testWidgets('Back to Arena clears the battle and leaves the result', (t) async {
     await show(t, battle(rounds: [round(12, 4, true)], outcome: 'win'));
-    // The Home header itself overflows in this narrow test surface; that is not what is being checked here.
     final prev = FlutterError.onError;
     FlutterError.onError = (_) {};
     addTearDown(() => FlutterError.onError = prev);
-    await t.tap(find.text('HOME'));
+    await t.tap(find.byKey(const Key('battle-back-arena')));
     for (var i = 0; i < 4; i++) {
       await t.pump(const Duration(milliseconds: 400));
     }
-    expect(find.text('YOU WON!'), findsNothing);
+    expect(find.text('You won'), findsNothing);
   });
 
   test('result view counts rounds from real answers', () {

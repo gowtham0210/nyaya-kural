@@ -1,0 +1,86 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+
+/// The Web OAuth client id (a PUBLIC value, not a secret) that Google uses to issue the ID token the backend checks.
+/// It is given at build time and is never stored in the source:
+///
+///   --dart-define=GOOGLE_WEB_CLIENT_ID=YOUR_WEB_CLIENT_ID.apps.googleusercontent.com
+///
+/// While it is empty, "Continue with Google" tells the learner it is not available yet instead of starting a sign-in
+/// that could not work. The OAuth client SECRET is never used by the app.
+const googleWebClientId = String.fromEnvironment('GOOGLE_WEB_CLIENT_ID');
+
+/// Whether "Continue with Google" is switched on in this build (`--dart-define=GOOGLE_SIGNIN_ENABLED=true`). It is off by
+/// default: the sign-in screen then keeps the "not available yet" button and the sign-up screen shows no Google button.
+const googleSignInEnabled = bool.fromEnvironment('GOOGLE_SIGNIN_ENABLED');
+
+final googleSignInEnabledProvider = Provider<bool>((ref) => googleSignInEnabled);
+
+/// How asking Google for an ID token ended.
+sealed class GoogleIdResult {
+  const GoogleIdResult();
+}
+
+/// Google signed the learner in and issued [idToken] (to be verified by the backend).
+class GoogleIdToken extends GoogleIdResult {
+  const GoogleIdToken(this.idToken);
+  final String idToken;
+}
+
+/// The learner closed the Google sheet or chose no account. Not an error.
+class GoogleCancelled extends GoogleIdResult {
+  const GoogleCancelled();
+}
+
+/// No Web client id was given to this build.
+class GoogleNotConfigured extends GoogleIdResult {
+  const GoogleNotConfigured();
+}
+
+/// Google sign-in failed on the device. [message] is safe to show.
+class GoogleFailed extends GoogleIdResult {
+  const GoogleFailed(this.message);
+  final String message;
+}
+
+/// Gets a Google ID token from the device. A seam so tests do not need Google Play services.
+abstract class GoogleIdTokenSource {
+  Future<GoogleIdResult> fetch();
+}
+
+class DeviceGoogleIdTokenSource implements GoogleIdTokenSource {
+  const DeviceGoogleIdTokenSource();
+  static bool _ready = false;
+
+  @override
+  Future<GoogleIdResult> fetch() async {
+    if (googleWebClientId.isEmpty) return const GoogleNotConfigured();
+    try {
+      final g = GoogleSignIn.instance;
+      if (!_ready) {
+        await g.initialize(serverClientId: googleWebClientId);
+        _ready = true;
+      }
+      if (!g.supportsAuthenticate()) return const GoogleFailed('Google sign-in is not supported on this device.');
+      final account = await g.authenticate();
+      final token = account.authentication.idToken;
+      if (token == null || token.isEmpty) return const GoogleFailed('Google did not return a sign-in token. Please try again.');
+      return GoogleIdToken(token);
+    } on GoogleSignInException catch (e) {
+      switch (e.code) {
+        case GoogleSignInExceptionCode.canceled:
+        case GoogleSignInExceptionCode.interrupted:
+          return const GoogleCancelled();
+        case GoogleSignInExceptionCode.clientConfigurationError:
+        case GoogleSignInExceptionCode.providerConfigurationError:
+          return const GoogleNotConfigured();
+        default:
+          return const GoogleFailed('Google sign-in did not complete. Please try again.');
+      }
+    } catch (_) {
+      return const GoogleFailed('Google sign-in did not complete. Please try again.');
+    }
+  }
+}
+
+final googleIdTokenSourceProvider = Provider<GoogleIdTokenSource>((ref) => const DeviceGoogleIdTokenSource());

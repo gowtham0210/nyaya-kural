@@ -3,7 +3,15 @@
 /// [answer] is plain text with `**bold**` markers around the words to highlight, for example
 /// `The **Act** empowers **citizens**.` The CMS stores exactly this string.
 class LegalFaq {
-  const LegalFaq({required this.id, required this.categoryId, required this.category, required this.question, required this.answer});
+  const LegalFaq({
+    required this.id,
+    required this.categoryId,
+    required this.category,
+    required this.question,
+    required this.answer,
+    this.sourceName = '',
+    this.sourceUrl = '',
+  });
 
   final String id;
   final String categoryId;
@@ -12,6 +20,35 @@ class LegalFaq {
   final String category;
   final String question;
   final String answer;
+
+  /// Where the answer comes from, for example "India Code" (empty until the CMS publishes a source for the question).
+  final String sourceName;
+
+  /// A link to that source (empty when there is none). Only https links are ever opened.
+  final String sourceUrl;
+
+  bool get hasSource => sourceName.trim().isNotEmpty || sourceUri != null;
+
+  /// The link as a safe https [Uri], or null.
+  Uri? get sourceUri {
+    final u = Uri.tryParse(sourceUrl.trim());
+    return u != null && u.scheme == 'https' && u.host.isNotEmpty ? u : null;
+  }
+
+  /// What the Source chip shows: the name the CMS gave, otherwise "Official Source".
+  String get sourceLabel => sourceName.trim().isEmpty ? 'Official Source' : sourceName.trim();
+
+  Map<String, String> toJson() => {'id': id, 'categoryId': categoryId, 'category': category, 'question': question, 'answer': answer, 'sourceName': sourceName, 'sourceUrl': sourceUrl};
+
+  static LegalFaq fromJson(Map<String, dynamic> m) => LegalFaq(
+        id: '${m['id'] ?? ''}',
+        categoryId: '${m['categoryId'] ?? ''}',
+        category: '${m['category'] ?? ''}',
+        question: '${m['question'] ?? ''}',
+        answer: '${m['answer'] ?? ''}',
+        sourceName: '${m['sourceName'] ?? ''}',
+        sourceUrl: '${m['sourceUrl'] ?? ''}',
+      );
 }
 
 /// A category a learner can pick (only active categories are sent by the server).

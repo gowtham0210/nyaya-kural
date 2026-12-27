@@ -204,7 +204,7 @@ void main() {
       final c = await open(t, R.signUp);
       await type(t, 0, 'Asha Rao');
       await type(t, 1, 'a@example.com');
-      await type(t, 2, 'long-enough-1');
+      await type(t, 2, 'Long-enough-1!');
       // The backend stored the name at registration and has nothing else for this new account.
       serverProfile = {'name': 'Asha Rao', 'handle': '', 'city': '', 'college': '', 'bio': '', 'phone': '', 'email': 'a@example.com', 'joined': 'Dec 2026'};
       await tap(t, 'Create account');

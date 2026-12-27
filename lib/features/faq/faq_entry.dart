@@ -7,7 +7,7 @@ import '../../core/theme/app_text.dart';
 import '../../core/widgets/surfaces.dart';
 import '../../core/widgets/sym.dart';
 
-/// Home-screen entry for Nyaya Kural - Legal FAQs. Only built when `AppEnv.legalFaqPreview` is on.
+/// Home-screen entry for Nyaya Kural - Legal FAQs (with its own logo). Only built when `AppEnv.legalFaqPreview` is on.
 class LegalFaqEntryCard extends StatelessWidget {
   const LegalFaqEntryCard({super.key});
 
@@ -19,12 +19,7 @@ class LegalFaqEntryCard extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       child: Row(
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(color: p.primaryTint, borderRadius: BorderRadius.circular(14)),
-            child: Center(child: Sym('quiz', size: 24, color: p.primary)),
-          ),
+          Image.asset('assets/faq/legal-faq.png', key: const ValueKey('faq-logo'), width: 62, height: 52, fit: BoxFit.contain, excludeFromSemantics: true),
           const SizedBox(width: 12),
           Expanded(
             child: Column(

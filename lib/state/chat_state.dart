@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/mock/mock_exams.dart';
 import '../data/models/learning.dart';
+import '../features/faq/faq_models.dart';
 
 class ChatState {
   const ChatState({this.messages = const [], this.typing = false, this.contextLabel});
@@ -44,6 +45,13 @@ class ChatController extends Notifier<ChatState> {
       final reply = SeniorBrain.reply(t);
       state = ChatState(messages: [...state.messages, reply], contextLabel: state.contextLabel);
     });
+  }
+
+  /// "Ask Senior" under a Legal FAQ: a fresh chat that remembers which FAQ it came from. Nothing is sent: the question is
+  /// put in the input box (see `AskSeniorScreen`) and the learner sends it, or edits it first.
+  void startFaq(LegalFaq f) {
+    _timer?.cancel();
+    state = ChatState(contextLabel: 'Legal FAQ · ${f.category}', messages: const []);
   }
 
   /// Reply used from the quiz "Why? Ask Senior" sheet, tied to a question.

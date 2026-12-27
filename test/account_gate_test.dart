@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nyaya_kural/app/app.dart';
 import 'package:nyaya_kural/app/router.dart';
 import 'package:nyaya_kural/app/routes.dart';
-import 'package:nyaya_kural/core/widgets/effects.dart';
 import 'package:nyaya_kural/data/remote/backend_auth.dart';
 import 'package:nyaya_kural/data/repositories/content_source.dart';
 import 'package:nyaya_kural/state/app_state.dart';
@@ -41,18 +40,25 @@ void main() {
     expect(find.text('Sign in to continue'), findsNothing);
   });
 
-  testWidgets('sign-in screen shows the Google G, and Google does not sign anyone in', (t) async {
+  testWidgets('sign-in screen has no Google button; email and password sign-in is still there', (t) async {
     await open(t, R.signIn);
-    expect(find.byType(GoogleG), findsOneWidget);
-    await t.tap(find.text('Continue with Google'));
-    await t.pump(const Duration(milliseconds: 300));
-    expect(find.textContaining('Google sign-in is not available'), findsOneWidget);
-    expect(BackendAuth.instance.signedIn, isFalse);
+    expect(find.text('Continue with Google'), findsNothing);
+    expect(find.textContaining('Google'), findsNothing);
+    expect(find.text('Sign in'), findsWidgets);
+    expect(find.text('Forgot password?'), findsOneWidget);
   });
 
-  testWidgets('first-win screen uses the Google G (not the mail icon)', (t) async {
+  testWidgets('sign-up screen has no Google button', (t) async {
+    await open(t, R.signUp);
+    expect(find.textContaining('Google'), findsNothing);
+    expect(find.text('Create account'), findsOneWidget);
+  });
+
+  testWidgets('first-win screen offers phone and email only (no Google)', (t) async {
     await open(t, R.firstWin);
-    expect(find.byType(GoogleG), findsOneWidget);
+    expect(find.text('Continue with Google'), findsNothing);
+    expect(find.text('Continue with phone number'), findsOneWidget);
+    expect(find.text('Sign up with email'), findsOneWidget);
   });
 
   testWidgets('first-win screen has no "Skip for now": registering or signing in is required', (t) async {

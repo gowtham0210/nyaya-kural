@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +20,9 @@ import '../../core/widgets/sym.dart';
 import '../../data/models/arena.dart';
 import '../../data/models/discover.dart';
 import '../../data/models/learning.dart';
+import '../../state/app_state.dart' show userProvider;
+import '../../state/chat_state.dart' show chatProvider;
+import '../../core/motion/motion.dart' show reducedMotion;
 import '../../state/league_state.dart';
 import '../../state/progress_state.dart';
 
@@ -177,11 +181,17 @@ class LeagueSnippet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.p;
     final table = ref.watch(leagueTableProvider);
-    final me = table.firstWhere((e) => e.you);
-    final from = (me.rank - 2).clamp(0, table.length - 3);
-    final rows = table.sublist(from, from + 3);
-    final away = me.rank - promotionZoneSize;
-    final inZone = away <= 0;
+    // The learner has no row until the server ranks them (no XP yet this week), and the table may have fewer than three rows.
+    final me = table.where((e) => e.you).firstOrNull;
+    final List<LeagueEntry> rows;
+    if (me == null) {
+      rows = table.where((e) => !e.sample).take(3).toList();
+    } else {
+      final from = (me.rank - 2).clamp(0, table.length > 3 ? table.length - 3 : 0);
+      rows = table.sublist(from, (from + 3).clamp(0, table.length));
+    }
+    final away = me == null ? 0 : me.rank - promotionZoneSize;
+    final inZone = me != null && away <= 0;
     return AppCard(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
       child: Column(
@@ -211,7 +221,7 @@ class LeagueSnippet extends ConsumerWidget {
               children: [
                 const Sym('trending_up', size: 20, color: AppColors.mintText),
                 const SizedBox(width: 8),
-                Expanded(child: Text(inZone ? "You're in the promotion zone" : "You're $away spot${away == 1 ? '' : 's'} from the promotion zone", style: AppText.small(color: p.dark ? Colors.white : AppColors.mintTextDark, w: FontWeight.w700))),
+                Expanded(child: Text(me == null ? 'Earn XP this week to join the league table' : inZone ? "You're in the promotion zone" : "You're $away spot${away == 1 ? '' : 's'} from the promotion zone", style: AppText.small(color: p.dark ? Colors.white : AppColors.mintTextDark, w: FontWeight.w700))),
               ],
             ),
           ),
@@ -239,7 +249,10 @@ class _LeagueRow extends StatelessWidget {
       child: Row(
         children: [
           SizedBox(width: 24, child: Text('${e.rank}', style: AppText.heading(15, w: FontWeight.w700, color: you ? p.primaryText : p.muted))),
-          Avatar(you ? 'A' : e.name, size: 30, color: you ? p.primary : p.primaryTint, fg: you ? Colors.white : p.primaryText),
+          if (you)
+            Consumer(builder: (_, ref, _) => Avatar(e.name, size: 30, color: p.primary, fg: Colors.white, imageUrl: ref.watch(userProvider.select((u) => u.pictureUrl))))
+          else
+            Avatar(e.name, size: 30, color: p.primaryTint, fg: p.primaryText, imageUrl: e.avatarUrl),
           const SizedBox(width: 10),
           Expanded(child: Text(e.name, style: AppText.body(15, w: you ? FontWeight.w700 : FontWeight.w500, color: you ? p.primaryText : p.ink))),
           Text('${_n(e.xp)} XP', style: AppText.heading(14, w: FontWeight.w700, color: you ? p.primaryText : p.ink)),
@@ -329,39 +342,137 @@ class QuickTile extends StatelessWidget {
   }
 }
 
-/// Floating "Ask Senior" pill.
-class AskSeniorFab extends StatelessWidget {
+/// What the floating owl is called for screen readers and the long-press tooltip (the words are not drawn on the button).
+const askSeniorLabel = 'Ask Senior – AI Legal Assistant';
+
+/// The floating Ask Senior button: just the owl, so the owl itself is the assistant's face. A slow, soft glow breathes around it to
+/// say "an assistant lives here"; while Senior is working on a reply it breathes faster and three small dots appear.
+class AskSeniorFab extends ConsumerStatefulWidget {
   const AskSeniorFab({super.key});
 
   @override
+  ConsumerState<AskSeniorFab> createState() => _AskSeniorFabState();
+}
+
+class _AskSeniorFabState extends ConsumerState<AskSeniorFab> with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
+  bool _started = false;
+  bool _thinking = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (!reducedMotion(context)) _pulse.repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  void _setThinking(bool v) {
+    if (v == _thinking) return;
+    _thinking = v;
+    if (reducedMotion(context)) return;
+    _pulse.duration = Duration(milliseconds: v ? 900 : 2600);
+    _pulse.repeat(reverse: true);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Pressable(
-      onTap: () => context.push(R.ask),
-      semanticLabel: 'Ask Senior',
-      child: Container(
-        height: 52,
-        padding: const EdgeInsets.fromLTRB(6, 6, 18, 6),
-        decoration: BoxDecoration(
-          color: AppColors.ink,
-          borderRadius: BorderRadius.circular(999),
-          boxShadow: [BoxShadow(color: AppColors.ink.withValues(alpha: 0.25), blurRadius: 16, offset: const Offset(0, 6))],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: const BoxDecoration(color: AppColors.primaryTint, shape: BoxShape.circle),
-              child: const ClipOval(child: Pic(Img.owlAvatar, size: 40, fit: BoxFit.cover)),
-            ),
-            const SizedBox(width: 10),
-            Text('Ask Senior', style: AppText.heading(16, w: FontWeight.w700, color: Colors.white)),
-          ],
+    final thinking = ref.watch(chatProvider.select((c) => c.typing));
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _setThinking(thinking) : null);
+    const size = 56.0;
+    return Tooltip(
+      message: askSeniorLabel,
+      child: Pressable(
+        onTap: () => context.push(R.ask),
+        semanticLabel: askSeniorLabel,
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: AnimatedBuilder(
+            animation: _pulse,
+            builder: (context, _) {
+              final t = Curves.easeInOut.transform(_pulse.value);
+              return Stack(
+                clipBehavior: Clip.none,
+                alignment: Alignment.center,
+                children: [
+                  // The breathing glow: soft, behind the owl, never a hard outline.
+                  Container(
+                    width: size,
+                    height: size,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppColors.ink,
+                      boxShadow: [
+                        BoxShadow(color: AppColors.primary.withValues(alpha: 0.22 + 0.28 * t), blurRadius: 10 + 14 * t, spreadRadius: 1 + 2 * t),
+                        BoxShadow(color: AppColors.ink.withValues(alpha: 0.28), blurRadius: 14, offset: const Offset(0, 6)),
+                      ],
+                    ),
+                    padding: const EdgeInsets.all(4),
+                    child: const ClipOval(child: Pic(Img.owlAvatar, size: size - 8, fit: BoxFit.cover)),
+                  ),
+                  if (thinking) const Positioned(top: -6, right: -6, child: _ThinkingDots()),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
   }
+}
+
+/// Three small dots that rise and fall in turn: "Senior is working on it".
+class _ThinkingDots extends StatefulWidget {
+  const _ThinkingDots();
+
+  @override
+  State<_ThinkingDots> createState() => _ThinkingDotsState();
+}
+
+class _ThinkingDotsState extends State<_ThinkingDots> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (!reducedMotion(context)) _c.repeat();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+        key: const Key('ask-senior-thinking'),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+        decoration: BoxDecoration(color: AppColors.yellow, borderRadius: BorderRadius.circular(99), border: Border.all(color: AppColors.ink, width: 2)),
+        child: AnimatedBuilder(
+          animation: _c,
+          builder: (_, _) => Row(mainAxisSize: MainAxisSize.min, children: [
+            for (var i = 0; i < 3; i++)
+              Padding(
+                padding: EdgeInsets.only(left: i == 0 ? 0 : 3),
+                child: Transform.translate(
+                  offset: Offset(0, -2.5 * math.max(0.0, math.sin((_c.value * 2 * math.pi) - i * 0.9))),
+                  child: Container(width: 4.5, height: 4.5, decoration: const BoxDecoration(color: AppColors.ink, shape: BoxShape.circle)),
+                ),
+              ),
+          ]),
+        ),
+      );
 }
 
 /// Swipeable, auto-advancing carousel of the latest High Court updates.

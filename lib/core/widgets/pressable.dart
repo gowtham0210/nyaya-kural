@@ -1,5 +1,8 @@
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../state/app_state.dart';
 
 /// Tap target with a subtle press-scale. Adds button semantics.
 class Pressable extends StatefulWidget {
@@ -26,6 +29,15 @@ class Pressable extends StatefulWidget {
   State<Pressable> createState() => _PressableState();
 }
 
+/// The Haptics setting. Outside an app (no provider scope) the default, on, applies.
+bool _hapticsOn(BuildContext context) {
+  try {
+    return ProviderScope.containerOf(context, listen: false).read(settingsProvider).haptics;
+  } catch (_) {
+    return true;
+  }
+}
+
 class _PressableState extends State<Pressable> {
   bool _down = false;
 
@@ -48,7 +60,7 @@ class _PressableState extends State<Pressable> {
         onTap: widget.onTap == null
             ? null
             : () {
-                if (widget.haptic) HapticFeedback.selectionClick();
+                if (widget.haptic && _hapticsOn(context)) HapticFeedback.selectionClick();
                 widget.onTap!();
               },
         onLongPress: widget.onLongPress,

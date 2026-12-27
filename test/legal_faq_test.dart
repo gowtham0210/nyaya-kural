@@ -81,8 +81,12 @@ class FakeFaqSource extends FaqSource {
   }
 }
 
-ProviderContainer _container(FakeFaqSource source, {int seed = 1}) {
-  final c = ProviderContainer(overrides: [faqSourceProvider.overrideWithValue(source), faqRandomProvider.overrideWithValue(Random(seed))]);
+ProviderContainer _container(FakeFaqSource source, {int seed = 1, SharedPreferences? prefs}) {
+  final c = ProviderContainer(overrides: [
+    faqSourceProvider.overrideWithValue(source),
+    faqRandomProvider.overrideWithValue(Random(seed)),
+    if (prefs != null) prefsProvider.overrideWithValue(prefs),
+  ]);
   addTearDown(c.dispose);
   return c;
 }
@@ -91,7 +95,8 @@ Future<ProviderContainer> _pump(WidgetTester t, FakeFaqSource source, {Size size
   t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
-  final c = _container(source, seed: seed);
+  SharedPreferences.setMockInitialValues({});
+  final c = _container(source, seed: seed, prefs: await SharedPreferences.getInstance());
   await t.pumpWidget(UncontrolledProviderScope(container: c, child: const MaterialApp(home: LegalFaqScreen())));
   await t.pumpAndSettle();
   return c;
@@ -512,10 +517,10 @@ void main() {
       expect(api, contains('/legal-faqs?'));
     });
 
-    test('the flag is off unless asked for, and can never be on in a release build', () {
+    test('the flag is off unless the build asks for it (in any mode, release included)', () {
       final env = File('lib/core/app_env.dart').readAsStringSync();
       expect(env, contains("bool.fromEnvironment('LEGAL_FAQ_PREVIEW_ENABLED')"));
-      expect(env, contains('!kReleaseMode && bool.fromEnvironment'));
+      expect(env, isNot(contains('!kReleaseMode && bool.fromEnvironment')));
       expect(env.contains('defaultValue: true'), isFalse);
     });
 
@@ -541,7 +546,7 @@ void main() {
 
   // Run with: flutter test --dart-define=LEGAL_FAQ_PREVIEW_ENABLED=true test/legal_faq_test.dart
   group('preview enabled', () {
-    testWidgets('the Home card opens the Legal FAQs screen, between the practice tiles and the Law library', (t) async {
+    testWidgets('the Home card opens the Legal FAQs screen, below the quick-access tiles', (t) async {
       SharedPreferences.setMockInitialValues({'settings_v1': '{"onboarded":true,"signedIn":true}'});
       final prefs = await SharedPreferences.getInstance();
       t.view.physicalSize = const Size(430, 1400);
@@ -559,10 +564,14 @@ void main() {
       final card = find.text('Nyaya Kural – Legal FAQs');
       final scrollable = find.byType(Scrollable).first;
       bool above(Finder a, Finder b) => a.evaluate().isEmpty || (b.evaluate().isNotEmpty && t.getTopLeft(a).dy < t.getTopLeft(b).dy);
-      await t.scrollUntilVisible(find.text('Law library'), 100, scrollable: scrollable);
-      expect(above(find.text('1v1 battle'), card), isTrue, reason: 'below the existing four cards');
-      expect(above(card, find.text('Law library')), isTrue, reason: 'above the Library section');
+      await t.scrollUntilVisible(card, 100, scrollable: scrollable);
+      expect(above(find.text('1v1 battle'), card), isTrue, reason: 'below the quick-access cards');
+      expect(find.text('Law library'), findsNothing, reason: 'the law library lives on the Practice tab, not on Home');
+      expect(find.byKey(const ValueKey('faq-logo')), findsOneWidget, reason: 'the Legal FAQs logo is on the card');
       await t.scrollUntilVisible(card, -100, scrollable: scrollable);
+      // Bring it fully clear of the floating navigation, as a learner scrolling to the end of Home would.
+      await t.drag(scrollable, const Offset(0, -400));
+      await t.pump(const Duration(milliseconds: 400));
       await t.tap(card);
       await t.pumpAndSettle();
       expect(find.text("FAQ's"), findsOneWidget);

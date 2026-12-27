@@ -16,6 +16,7 @@ import '../../data/models/learning.dart';
 import '../../state/app_state.dart';
 import '../../state/progress_state.dart';
 import '../chat/chat_widgets.dart';
+import '../quiz/quiz_plans.dart';
 
 class ReviewItem {
   const ReviewItem(this.mistake, this.variant);
@@ -95,6 +96,7 @@ class _ReviewIntroState extends ConsumerState<ReviewIntroScreen> {
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(reviewProvider);
+    final prog = ref.watch(progressProvider);
     final p = context.p;
     final n = s.items.length;
     return Scaffold(
@@ -104,7 +106,21 @@ class _ReviewIntroState extends ConsumerState<ReviewIntroScreen> {
             Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.only(left: 4, top: 8), child: RoundIconButton('close', color: p.muted, label: 'Close', onTap: () => context.pop()))),
             Expanded(
               child: n == 0
-                  ? EmptyState(title: 'Nothing to fix', message: 'Your Mistakes notebook is clear. Nice work!', asset: Img.owlCelebrate, action: 'Back', onAction: () => context.pop())
+                  ? (prog.toReview > 0
+                      // The notebook has mistakes, but this device holds no answers to check a fresh question against: the
+                      // learner tries the same questions again and the backend marks them.
+                      ? EmptyState(
+                          title: '${prog.toReview} mistake${prog.toReview == 1 ? '' : 's'} to fix',
+                          message: 'Try your missed questions again. A correct answer marks the mistake as fixed.',
+                          asset: Img.owlThink,
+                          action: 'Try them again',
+                          onAction: () {
+                            final plan = QuizPlans.mistakes(ref.read(contentProvider), prog);
+                            if (plan.questionIds.isEmpty) return context.pop();
+                            launchQuiz(context, ref, plan, replace: true);
+                          },
+                        )
+                      : EmptyState(title: 'Nothing to fix', message: 'Your Mistakes notebook is clear. Nice work!', asset: Img.owlCelebrate, action: 'Back', onAction: () => context.pop()))
                   : SingleChildScrollView(
                       padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
                       child: Column(

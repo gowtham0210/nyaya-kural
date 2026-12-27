@@ -39,6 +39,15 @@ abstract final class QuizPlans {
     );
   }
 
+  /// Practise the questions in the Mistakes notebook that are not fixed yet (marked by the backend like any quiz).
+  static QuizConfig mistakes(AppContent c, Progress prog, {int count = 5}) {
+    final ids = [
+      for (final m in prog.mistakes)
+        if (m.status != 'fixed' && c.question(m.questionId) != null) m.questionId
+    ].take(count).toList();
+    return QuizConfig(kind: QuizKind.review, title: 'Fix your mistakes', chip: 'Mistakes · Try again', questionIds: ids, backRoute: R.mistakes, xpPerCorrect: 5, minutes: ids.length);
+  }
+
   static QuizConfig lesson(AppContent c, Lesson l) {
     final ch = c.chapter(l.chapterId)!;
     final sub = c.subject(ch.subjectId);

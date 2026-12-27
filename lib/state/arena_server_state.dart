@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/models/arena.dart';
 import '../data/models/user.dart';
 import 'app_state.dart';
+import 'progress_state.dart';
 
 /// This week's league as the backend ranks it. Only real learners are in [entries]; the rank and the zone are the
 /// backend's. Nothing here is ever sent back to the backend.
@@ -42,7 +43,15 @@ final serverAchievementsProvider = NotifierProvider<ServerAchievementsNotifier, 
 final achievementsProvider = Provider<List<Achievement>>((ref) {
   final base = ref.watch(contentProvider).achievements;
   final server = ref.watch(serverAchievementsProvider);
-  if (server == null) return base;
+  // Wins against the practice bot are counted on this device; the backend does not know about them.
+  final botWins = ref.watch(progressProvider.select((p) => p.botWon));
+  int withBot(Achievement a, int v) => a.id == 'a2' ? (v + botWins).clamp(0, a.target).toInt() : v;
+  if (server == null) {
+    return [
+      for (final a in base)
+        Achievement(id: a.id, title: a.title, hint: a.hint, icon: a.icon, progress: withBot(a, a.progress), target: a.target, asset: a.asset)
+    ];
+  }
   return [
     for (final a in base)
       Achievement(
@@ -50,7 +59,7 @@ final achievementsProvider = Provider<List<Achievement>>((ref) {
         title: a.title,
         hint: a.hint,
         icon: a.icon,
-        progress: server[a.id] == null ? 0 : (server[a.id]!.earned ? a.target : server[a.id]!.progress.clamp(0, a.target)),
+        progress: withBot(a, server[a.id] == null ? 0 : (server[a.id]!.earned ? a.target : server[a.id]!.progress.clamp(0, a.target))),
         target: a.target,
         asset: a.asset,
       )

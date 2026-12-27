@@ -24,6 +24,7 @@ class SfxPlayer {
   final List<AudioPlayer> _pool = [];
   int _next = 0;
   bool _disposed = false;
+  int _failures = 0;
   bool _broken = false;
 
   Future<AudioPlayer?> _acquire() async {
@@ -49,9 +50,21 @@ class SfxPlayer {
       await p.setVolume(volume);
       await p.setPlaybackRate(rate);
       await p.play(AssetSource(_files[sfx]!));
+      _failures = 0;
     } catch (e) {
-      _broken = true; // no audio backend: stay silent instead of retrying
-      if (kDebugMode) debugPrint('Sound effects unavailable: $e');
+      // One failed play (for example a browser that has not had a tap yet) must not silence the app for good. Only when
+      // it keeps failing is it taken as "no audio backend here", and the app stops trying.
+      if (++_failures >= 5) _broken = true;
+      if (kDebugMode) debugPrint('Sound effect failed ($_failures): $e');
+    }
+  }
+
+  /// Cuts off whatever is playing (when the learner switches Sound effects off).
+  Future<void> stopAll() async {
+    for (final p in _pool) {
+      try {
+        await p.stop();
+      } catch (_) {}
     }
   }
 

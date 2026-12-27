@@ -54,6 +54,11 @@ class LegalFaqApi extends FaqSource {
 
   LegalFaq _faq(dynamic x) {
     final m = x is Map ? x : const {};
-    return LegalFaq(id: '${m['id'] ?? ''}', categoryId: '${m['categoryId'] ?? ''}', category: '${m['categoryName'] ?? ''}', question: '${m['question'] ?? ''}', answer: '${m['answer'] ?? ''}');
+    return LegalFaq(id: '${m['id'] ?? ''}', categoryId: '${m['categoryId'] ?? ''}', category: '${m['categoryName'] ?? ''}', question: '${m['question'] ?? ''}',
+      answer: '${m['answer'] ?? ''}',
+      // The CMS will publish these two fields; until then they are absent and the Source chip is simply not shown.
+      sourceName: '${m['sourceName'] ?? m['source'] ?? ''}',
+      sourceUrl: '${m['sourceUrl'] ?? ''}',
+    );
   }
 }

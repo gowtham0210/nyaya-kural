@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/models/user.dart';
 import '../data/remote/backend_auth.dart';
+import '../core/account_email.dart';
 import '../core/app_env.dart';
 import '../data/repositories/content_source.dart';
 import 'account.dart';
@@ -39,6 +41,7 @@ class AppSettings {
     this.examDays = 52,
     this.explanation = 'exam',
     this.goalId = 'clat',
+    this.goalChosen = false,
     this.homeDemo = HomeDemo.auto,
     this.onboarded = false,
     this.signedIn = false,
@@ -61,6 +64,10 @@ class AppSettings {
   final int examDays;
   final String explanation;
   final String goalId;
+
+  /// True only once the learner has picked an exam (onboarding or Settings), or the server holds a goal other than its
+  /// default. [goalId] alone cannot say: it is 'clat' both for "chose CLAT" and for "chose nothing yet".
+  final bool goalChosen;
   final HomeDemo homeDemo;
   final bool onboarded;
   final bool signedIn;
@@ -82,6 +89,7 @@ class AppSettings {
     int? examDays,
     String? explanation,
     String? goalId,
+    bool? goalChosen,
     HomeDemo? homeDemo,
     bool? onboarded,
     bool? signedIn,
@@ -103,6 +111,7 @@ class AppSettings {
         examDays: examDays ?? this.examDays,
         explanation: explanation ?? this.explanation,
         goalId: goalId ?? this.goalId,
+        goalChosen: goalChosen ?? this.goalChosen,
         homeDemo: homeDemo ?? this.homeDemo,
         onboarded: onboarded ?? this.onboarded,
         signedIn: signedIn ?? this.signedIn,
@@ -125,6 +134,7 @@ class AppSettings {
         'examDays': examDays,
         'explanation': explanation,
         'goalId': goalId,
+        'goalChosen': goalChosen,
         'homeDemo': homeDemo.index,
         'onboarded': onboarded,
         'signedIn': signedIn,
@@ -149,6 +159,7 @@ class AppSettings {
       examDays: j['examDays'] as int? ?? d.examDays,
       explanation: j['explanation'] as String? ?? d.explanation,
       goalId: j['goalId'] as String? ?? d.goalId,
+      goalChosen: j['goalChosen'] as bool? ?? d.goalChosen,
       homeDemo: HomeDemo.values[(j['homeDemo'] as int? ?? 0).clamp(0, HomeDemo.values.length - 1)],
       onboarded: j['onboarded'] as bool? ?? d.onboarded,
       signedIn: j['signedIn'] as bool? ?? d.signedIn,
@@ -180,14 +191,40 @@ class SettingsNotifier extends Notifier<AppSettings> {
     ref.read(prefsProvider).setString(_key, jsonEncode(state.toJson()));
     final after = state.toJson();
     final changed = {for (final k in synced) if (before[k] != after[k]) k: after[k]};
-    if (changed.isNotEmpty) ref.read(serverSyncProvider.notifier).pushSettings(changed);
+    if (changed.isNotEmpty) unawaited(ref.read(serverSyncProvider.notifier).pushSettings(changed));
   }
 
-  /// Adopts the backend's copy (after sign-in, on another device).
-  void applyServer(Map<String, dynamic> j) {
-    final merged = {...state.toJson(), for (final k in synced) if (j[k] != null) k: j[k]};
-    state = AppSettings.fromJson(merged.cast<String, dynamic>());
+  /// The learner picks an exam. Saved on the device at once and sent to the backend; if there is no account yet (onboarding
+  /// comes before sign-up) or the request fails, the pick is kept as pending and sent after the next sign-in.
+  void chooseGoal(String id) {
+    state = state.copyWith(goalId: id, goalChosen: true);
     ref.read(prefsProvider).setString(_key, jsonEncode(state.toJson()));
+    unawaited(ref.read(serverSyncProvider.notifier).pushGoal(id));
+  }
+
+  /// The backend creates every account with goal "clat" (its default), so that value alone does not mean the learner chose it.
+  static const serverDefaultGoal = 'clat';
+
+  /// Adopts the backend's copy (after sign-in, on another device). [pendingGoal] is an exam picked on this device that the
+  /// backend has not received yet. It wins over the backend's default goal, but never over a goal the learner deliberately
+  /// set on another device. Returns true when [pendingGoal] was applied and still has to be sent.
+  bool applyServer(Map<String, dynamic> j, {String? pendingGoal, Map<String, Object?> pendingSettings = const {}}) {
+    final wasChosen = state.goalChosen;
+    final merged = {...state.toJson(), for (final k in synced) if (j[k] != null) k: j[k], ...pendingSettings};
+    var next = AppSettings.fromJson(merged.cast<String, dynamic>());
+    final serverGoal = j['goalId'] as String?;
+    var send = false;
+    if (pendingGoal != null && (serverGoal == null || serverGoal == serverDefaultGoal || serverGoal == pendingGoal)) {
+      next = next.copyWith(goalId: pendingGoal, goalChosen: true);
+      send = serverGoal != pendingGoal;
+    } else if (serverGoal != null && serverGoal != serverDefaultGoal) {
+      next = next.copyWith(goalChosen: true); // set on another device
+    } else {
+      next = next.copyWith(goalChosen: wasChosen && state.goalId == next.goalId);
+    }
+    state = next;
+    ref.read(prefsProvider).setString(_key, jsonEncode(state.toJson()));
+    return send;
   }
 }
 
@@ -208,7 +245,7 @@ class UserNotifier extends Notifier<UserProfile> {
 
   /// A signed-in learner's profile before the server's copy is loaded: nothing from the demo profile.
   static UserProfile blank(UserProfile base, {String name = '', String email = ''}) =>
-      base.copyWith(name: name.trim().isEmpty ? defaultName : name.trim(), handle: '', city: '', bio: '', college: '', email: email, phone: '', joined: '');
+      base.copyWith(name: name.trim().isEmpty ? defaultName : name.trim(), handle: '', city: '', bio: '', college: '', email: displayEmail(email), phone: '', avatarUrl: '', joined: '');
 
   @override
   UserProfile build() {
@@ -234,8 +271,9 @@ class UserNotifier extends Notifier<UserProfile> {
         city: j['city'] as String?,
         bio: j['bio'] as String?,
         college: j['college'] as String?,
-        email: j['email'] as String?,
+        email: displayEmail(j['email'] as String?), // an older save may hold the generated mobile-account address
         phone: j['phone'] as String?,
+        avatarUrl: j['avatarUrl'] as String?,
         joined: j['joined'] as String?,
       );
     } catch (_) {
@@ -254,6 +292,7 @@ class UserNotifier extends Notifier<UserProfile> {
             'college': state.college,
             'email': state.email,
             'phone': state.phone,
+            'avatarUrl': state.avatarUrl,
             'joined': state.joined,
           }),
         );
@@ -304,12 +343,20 @@ class UserNotifier extends Notifier<UserProfile> {
       city: s('city'),
       college: s('college'),
       bio: s('bio'),
-      email: email.isEmpty ? (BackendAuth.instance.email ?? '') : email,
+      // The server's profile email wins; the sign-in address is only a fallback, and a generated mobile-account address is never shown.
+      email: displayEmail(email.isEmpty ? BackendAuth.instance.email : email),
       phone: s('phone'),
+      avatarUrl: s('avatarUrl'), // the saved picture lives on the server, so it is back after logout, login and a restart
       joined: s('joined'),
     );
     _persist();
     return true;
+  }
+
+  /// The profile picture changed on the server (uploaded or removed): show the new address everywhere.
+  void setAvatarUrl(String url) {
+    state = state.copyWith(avatarUrl: url);
+    _persist();
   }
 
   /// A change made by the learner. Only fields whose value really changed count as typed (the edit screen passes

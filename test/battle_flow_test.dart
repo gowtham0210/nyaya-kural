@@ -25,7 +25,7 @@ void main() {
   final content = const MockContentSource().loadSync();
   final q = content.questions.first;
 
-  for (final (outcome, headline, badge) in [('win', 'YOU WON!', 'WINNER'), ('loss', 'YOU LOST!', 'DEFEATED'), ('draw', "IT'S A DRAW!", 'DRAW')]) {
+  for (final (outcome, headline, winners) in [('win', 'You won', 1), ('loss', 'Case adjourned', 1), ('draw', 'Matter settled', 0)]) {
     testWidgets('finishing an online battle ($outcome) lands on the new result screen', (t) async {
       SharedPreferences.setMockInitialValues({});
       final p = await SharedPreferences.getInstance();
@@ -57,7 +57,7 @@ void main() {
         await t.pump(const Duration(milliseconds: 500));
       }
       expect(find.text(headline), findsOneWidget);
-      expect(find.text(badge), findsOneWidget);
+      expect(find.text('WINNER'), findsNWidgets(winners));
       expect(find.text('Verdict'), findsNothing); // the old screen's title
     });
   }

@@ -10,6 +10,7 @@ import '../../core/widgets/media.dart';
 import '../../core/widgets/sym.dart';
 import '../../data/models/learning.dart';
 import '../../state/app_state.dart';
+import '../../state/lesson_pass.dart';
 import '../../state/progress_state.dart';
 import '../quiz/quiz_plans.dart';
 
@@ -65,6 +66,8 @@ void showLessonSheet(BuildContext context, WidgetRef ref, Lesson lesson) {
               ],
             ),
           ),
+          const SizedBox(height: 10),
+          Text('Score at least ${lessonRequiredMarks(lessonTotalMarks(lesson.questionIds.length))} of ${lessonTotalMarks(lesson.questionIds.length)} to unlock the next lesson.', style: AppText.small(color: ctx.p.muted, w: FontWeight.w500)),
           const SizedBox(height: 18),
           AppButton(done ? 'Practise again' : 'Start lesson ${lesson.number}', onPressed: () {
             Navigator.pop(ctx);

@@ -8,15 +8,40 @@ import 'app_state.dart';
 import 'server_sync.dart';
 
 class MistakeEntry {
-  const MistakeEntry({required this.questionId, required this.status, required this.when});
+  const MistakeEntry({required this.questionId, required this.status, required this.when, this.kind = mistakePractice, this.lessonId, this.at});
 
   final String questionId;
 
   /// needsWork | checking | fixed
   final String status;
+
+  /// Display text kept for older saved entries; [whenLabel] is worked out from [at] when that is known.
   final String when;
 
-  MistakeEntry copyWith({String? status, String? when}) => MistakeEntry(questionId: questionId, status: status ?? this.status, when: when ?? this.when);
+  /// Where the question was got wrong: [mistakeDaily], [mistakeLesson] or [mistakePractice].
+  final String kind;
+
+  /// The lesson it belongs to, when [kind] is [mistakeLesson].
+  final String? lessonId;
+
+  /// When it was last got wrong (ISO 8601).
+  final String? at;
+
+  static const mistakeDaily = 'daily';
+  static const mistakeLesson = 'lesson';
+  static const mistakePractice = 'practice';
+
+  MistakeEntry copyWith({String? status, String? when, String? kind, String? lessonId, String? at}) =>
+      MistakeEntry(questionId: questionId, status: status ?? this.status, when: when ?? this.when, kind: kind ?? this.kind, lessonId: lessonId ?? this.lessonId, at: at ?? this.at);
+
+  /// "today", "1 day ago", "3 days ago".
+  String whenLabel([DateTime? now]) {
+    final t = at == null ? null : DateTime.tryParse(at!);
+    if (t == null) return when;
+    final n = now ?? DateTime.now();
+    final days = DateTime(n.year, n.month, n.day).difference(DateTime(t.year, t.month, t.day)).inDays;
+    return days <= 0 ? 'today' : (days == 1 ? '1 day ago' : '$days days ago');
+  }
 }
 
 /// Learning progress for the current learner (local state only).
@@ -32,6 +57,9 @@ class Progress {
     this.correctToday = 0,
     this.mistakes = const [],
     this.openedChest = false,
+    this.claimedChests = const {},
+    this.botWon = 0,
+    this.botLost = 0,
     this.firstWin = false,
     this.stayOrders = 1,
     this.leaguePromotedSeen = false,
@@ -51,6 +79,13 @@ class Progress {
   final int correctToday;
   final List<MistakeEntry> mistakes;
   final bool openedChest;
+
+  /// Chapters whose end-of-path reward chest has been opened (kept for good, unlike the daily chest).
+  final Set<String> claimedChests;
+
+  /// Matches against the practice bot, kept on this device (the backend does not count them). Not reset daily.
+  final int botWon;
+  final int botLost;
   final bool firstWin;
   final int stayOrders;
   final bool leaguePromotedSeen;
@@ -68,8 +103,11 @@ class Progress {
         'battleWinsToday': battleWinsToday,
         'questionsToday': questionsToday,
         'correctToday': correctToday,
-        'mistakes': [for (final m in mistakes) {'q': m.questionId, 's': m.status, 'w': m.when}],
+        'mistakes': [for (final m in mistakes) {'q': m.questionId, 's': m.status, 'w': m.when, 'k': m.kind, if (m.lessonId != null) 'l': m.lessonId, if (m.at != null) 't': m.at}],
         'openedChest': openedChest,
+        'claimedChests': claimedChests.toList(),
+        'botWon': botWon,
+        'botLost': botLost,
         'firstWin': firstWin,
         'stayOrders': stayOrders,
         'leaguePromotedSeen': leaguePromotedSeen,
@@ -91,9 +129,12 @@ class Progress {
       correctToday: sameDay ? n('correctToday', 0) : 0,
       mistakes: [
         for (final m in (j['mistakes'] as List? ?? const []))
-          MistakeEntry(questionId: (m as Map)['q'] as String, status: m['s'] as String, when: m['w'] as String),
+          MistakeEntry(questionId: (m as Map)['q'] as String, status: m['s'] as String, when: m['w'] as String, kind: m['k'] as String? ?? MistakeEntry.mistakePractice, lessonId: m['l'] as String?, at: m['t'] as String?),
       ],
       openedChest: b('openedChest'),
+      claimedChests: {...?(j['claimedChests'] as List?)?.cast<String>()},
+      botWon: n('botWon', 0),
+      botLost: n('botLost', 0),
       firstWin: b('firstWin'),
       stayOrders: n('stayOrders', 1),
       leaguePromotedSeen: b('leaguePromotedSeen'),
@@ -114,6 +155,9 @@ class Progress {
     int? correctToday,
     List<MistakeEntry>? mistakes,
     bool? openedChest,
+    Set<String>? claimedChests,
+    int? botWon,
+    int? botLost,
     bool? firstWin,
     int? stayOrders,
     bool? leaguePromotedSeen,
@@ -130,6 +174,9 @@ class Progress {
         correctToday: correctToday ?? this.correctToday,
         mistakes: mistakes ?? this.mistakes,
         openedChest: openedChest ?? this.openedChest,
+        claimedChests: claimedChests ?? this.claimedChests,
+        botWon: botWon ?? this.botWon,
+        botLost: botLost ?? this.botLost,
         firstWin: firstWin ?? this.firstWin,
         stayOrders: stayOrders ?? this.stayOrders,
         leaguePromotedSeen: leaguePromotedSeen ?? this.leaguePromotedSeen,
@@ -206,15 +253,26 @@ class ProgressNotifier extends Notifier<Progress> {
     return xp;
   }
 
-  void recordMistake(String qid) {
+  /// Saves a wrong answer, with where it happened: [kind] is [MistakeEntry.mistakeDaily], [MistakeEntry.mistakeLesson]
+  /// (with its [lessonId]) or [MistakeEntry.mistakePractice].
+  void recordMistake(String qid, {String kind = MistakeEntry.mistakePractice, String? lessonId}) {
     final list = [...state.mistakes];
     final i = list.indexWhere((m) => m.questionId == qid);
+    final now = DateTime.now().toIso8601String();
     if (i >= 0) {
-      list[i] = list[i].copyWith(status: 'needsWork', when: 'today');
+      // Got wrong again: back to "needs work", filed under where it went wrong this time.
+      list[i] = MistakeEntry(questionId: qid, status: 'needsWork', when: 'today', kind: kind, lessonId: lessonId, at: now);
     } else {
-      list.insert(0, MistakeEntry(questionId: qid, status: 'needsWork', when: 'today'));
+      list.insert(0, MistakeEntry(questionId: qid, status: 'needsWork', when: 'today', kind: kind, lessonId: lessonId, at: now));
     }
     state = state.copyWith(mistakes: list);
+  }
+
+  /// A question that was missed before is now answered correctly: it is fixed.
+  void fixMistakeIfAny(String qid) {
+    final i = state.mistakes.indexWhere((m) => m.questionId == qid && m.status != 'fixed');
+    if (i < 0) return;
+    setMistakeStatus(qid, 'fixed');
   }
 
   void setMistakeStatus(String qid, String status) {
@@ -225,10 +283,27 @@ class ProgressNotifier extends Notifier<Progress> {
 
   void removeMistake(String qid) => state = state.copyWith(mistakes: [for (final m in state.mistakes) if (m.questionId != qid) m]);
   void openChest() => state = state.copyWith(openedChest: true);
+
+  /// Marks a chapter's chest as opened. False when it already was (so the reward is never paid twice).
+  bool claimChapterChest(String chapterId) {
+    if (state.claimedChests.contains(chapterId)) return false;
+    state = state.copyWith(claimedChests: {...state.claimedChests, chapterId});
+    return true;
+  }
   void promotedSeen() => state = state.copyWith(leaguePromotedSeen: true);
   void useStayOrder() => state = state.copyWith(stayOrders: (state.stayOrders - 1).clamp(0, 9));
   void resetDay() => state = state.copyWith(dailyQuizDone: false, xpToday: ref.read(noDemoDataProvider) ? 0 : 30, activeToday: false, battleWinsToday: 0, minutesToday: ref.read(noDemoDataProvider) ? 0 : 6, questionsToday: 0, correctToday: 0, setsUsed: 0);
+  /// Lessons the backend knows this account has passed, added to what this device has. Never removes a lesson, so progress made
+  /// here (or before the backend kept it) is not lost; the same account on another device gets back what was passed there.
+  void mergeCompletedLessons(Set<String> fromServer) {
+    final merged = {...state.completedLessons, ...fromServer};
+    if (merged.length != state.completedLessons.length) state = state.copyWith(completedLessons: merged);
+  }
+
   void battleWon() => state = state.copyWith(battleWinsToday: state.battleWinsToday + 1);
+
+  /// A finished practice-bot match: counts toward the battle record shown on the Arena.
+  void botMatchDone({required bool won, required bool lost}) => state = state.copyWith(botWon: state.botWon + (won ? 1 : 0), botLost: state.botLost + (lost ? 1 : 0));
   void resetAll() => state = ref.read(noDemoDataProvider) ? const Progress(minutesToday: 0, xpToday: 0) : _initial();
 }
 

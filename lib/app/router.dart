@@ -9,6 +9,7 @@ import '../features/discover/discover_screens.dart';
 import '../features/home/home_screen.dart';
 import '../features/laws/laws_screens.dart';
 import '../features/learn/learn_screens.dart';
+import '../features/learn/path_screen.dart';
 import '../features/mock/mock_screens.dart';
 import '../features/onboarding/onboarding_screens.dart';
 import '../features/practice/practice_screens.dart';
@@ -20,6 +21,7 @@ import '../features/quiz/quiz_screen.dart';
 import '../features/review/review_screens.dart';
 import '../core/app_env.dart';
 import '../features/auth/account_gate.dart';
+import '../features/faq/faq_models.dart' show LegalFaq;
 import '../features/faq/faq_screen.dart';
 import 'routes.dart';
 import 'shell.dart';
@@ -51,22 +53,26 @@ GoRouter createRouter({String initialLocation = R.splash}) {
         branches: [
           StatefulShellBranch(routes: [_r(R.home, (_, _) => const HomeScreen())]),
           StatefulShellBranch(routes: [_r(R.practice, (_, _) => const PracticeScreen())]),
-          StatefulShellBranch(routes: [_r(R.arena, (_, _) => const AccountGate(reason: 'Battles and leagues need an account, so your scores and rewards are yours.', child: ArenaScreen()))]),
+          // The centre tab is the learning path. Arena is reached from the top of it, so it is not a tab of its own: it is the last
+          // branch (no bottom-bar item; the shell keeps "Path" selected while it is open) and every `go(R.arena)` still lands on it.
+          StatefulShellBranch(routes: [_r(R.path, (_, _) => const PathScreen())]),
           StatefulShellBranch(routes: [_r(R.discover, (_, _) => const DiscoverScreen())]),
           StatefulShellBranch(routes: [_r(R.profile, (_, _) => const AccountGate(child: ProfileScreen()))]),
+          StatefulShellBranch(routes: [_r(R.arena, (_, _) => const AccountGate(reason: 'Battles and leagues need an account, so your scores and rewards are yours.', child: ArenaScreen()))]),
         ],
       ),
 
       // Quiz and review
       _r(R.quiz, (_, _) => const QuizScreen()),
       _r(R.quizResult, (_, _) => const QuizResultScreen()),
-      _r(R.ask, (_, s) => AskSeniorScreen(initial: s.extra as String?)),
+      _r(R.ask, (_, s) => AskSeniorScreen(initial: s.extra is String ? s.extra as String : null, faq: s.extra is LegalFaq ? s.extra as LegalFaq : null)),
       _r(R.review, (_, _) => const ReviewIntroScreen()),
       _r(R.reviewSession, (_, _) => const ReviewSessionScreen()),
       _r(R.reviewSummary, (_, _) => const ReviewSummaryScreen()),
 
       // Learning and practice
-      _r(R.learn, (_, _) => const LearnScreen()),
+      // The old "Full path" page now is the Path tab; the old address keeps working.
+      GoRoute(path: R.learn, redirect: (_, _) => R.path),
       _r('/learn/:id', (_, s) => ChapterScreen(chapterId: s.pathParameters['id']!)),
       _r('/practice/subject/:id', (_, s) => SubjectScreen(subjectId: s.pathParameters['id']!)),
       _r(R.mistakes, (_, _) => const MistakesScreen()),

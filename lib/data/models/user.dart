@@ -1,3 +1,5 @@
+import '../remote/api_config.dart';
+
 /// Exam / learner goal chosen in onboarding.
 class ExamGoal {
   const ExamGoal(this.id, this.code, this.title, this.subtitle);
@@ -31,6 +33,7 @@ class UserProfile {
     this.leagueIndex = 3,
     this.email = '',
     this.phone = '',
+    this.avatarUrl = '',
   });
 
   final String name;
@@ -56,6 +59,12 @@ class UserProfile {
   final String email;
   final String phone;
 
+  /// The saved profile picture's address as the server reports it ("" when there is none). See resolveAvatarUrl.
+  final String avatarUrl;
+
+  /// The full address of the saved profile picture ("" when there is none).
+  String get pictureUrl => ApiConfig.avatarUrl(avatarUrl);
+
   String get firstName => name.split(' ').first;
 
   UserProfile copyWith({
@@ -79,6 +88,7 @@ class UserProfile {
     int? leagueIndex,
     String? email,
     String? phone,
+    String? avatarUrl,
     String? joined,
   }) =>
       UserProfile(
@@ -104,6 +114,7 @@ class UserProfile {
         leagueIndex: leagueIndex ?? this.leagueIndex,
         email: email ?? this.email,
         phone: phone ?? this.phone,
+        avatarUrl: avatarUrl ?? this.avatarUrl,
       );
 }
 

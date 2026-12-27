@@ -9,7 +9,9 @@ import 'package:nyaya_kural/data/remote/arena_api.dart';
 import 'package:nyaya_kural/data/remote/quiz_server.dart';
 import 'package:nyaya_kural/data/repositories/backend_content_source.dart';
 import 'package:nyaya_kural/state/app_state.dart';
+import 'package:nyaya_kural/state/arena_server_state.dart';
 import 'package:nyaya_kural/state/battle_state.dart';
+import 'package:nyaya_kural/state/progress_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Nobody is waiting for a match.
@@ -72,6 +74,37 @@ void main() {
     }
     expect(names.toSet().length, greaterThan(10));
     expect(names.take(16).toSet().length, 16, reason: 'a full round uses every name once');
+  });
+
+  test('a bot match pays XP and coins by result, once, and a win counts', () async {
+    SharedPreferences.setMockInitialValues({});
+    final p = await SharedPreferences.getInstance();
+    late ProviderContainer c;
+    fakeAsync((fa) {
+      c = boot(_FakeQuiz(), p);
+      final n = c.read(battleProvider.notifier);
+      n.findOnline('Mixed');
+      fa.flushMicrotasks();
+      final u0 = c.read(userProvider);
+      final w0 = c.read(progressProvider).battleWinsToday;
+      expect(n.payBotMatch('win'), botWinReward);
+      expect(n.payBotMatch('win'), isNull, reason: 'paid once per match');
+      final u1 = c.read(userProvider);
+      expect(u1.lifetimeXp - u0.lifetimeXp, botWinReward.xp);
+      expect(u1.coins - u0.coins, botWinReward.coins);
+      expect(c.read(progressProvider).battleWinsToday, w0 + 1);
+      expect(c.read(battleProvider)!.earnedXp, botWinReward.xp);
+      n.clear();
+      n.findOnline('Mixed');
+      fa.flushMicrotasks();
+      expect(n.payBotMatch('loss'), botLossReward);
+      expect(c.read(progressProvider).botWon, 1);
+      expect(c.read(progressProvider).botLost, 1);
+      final first = c.read(achievementsProvider).firstWhere((x) => x.id == 'a2');
+      expect(first.progress, first.target, reason: 'First victory is earned by beating the bot');
+      expect(c.read(progressProvider).battleWinsToday, w0 + 1, reason: 'a loss is not a win');
+    });
+    c.dispose();
   });
 
   test('a bot match: the backend marks the learner, the bot is labelled, nothing is paid', () async {

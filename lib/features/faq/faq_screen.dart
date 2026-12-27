@@ -1,15 +1,22 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/routes.dart';
+import '../../state/faq_saved.dart';
+import '../../core/widgets/feedback.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text.dart';
 import '../../core/widgets/buttons.dart';
+import '../../core/constants/assets.dart';
+import '../../core/widgets/media.dart';
 import '../../core/widgets/pressable.dart';
 import '../../core/widgets/scaffolds.dart';
 import '../../core/widgets/surfaces.dart';
 import '../../core/widgets/sym.dart';
+import 'faq_actions.dart';
 import 'faq_models.dart';
 import 'faq_rich_text.dart';
 import 'faq_state.dart';
@@ -245,14 +252,14 @@ class _Summary extends StatelessWidget {
 }
 
 /// One question. Tapping it opens the answer; the parent keeps only one open.
-class FaqTile extends StatelessWidget {
+class FaqTile extends ConsumerWidget {
   const FaqTile({super.key, required this.faq, required this.open, required this.onTap});
   final LegalFaq faq;
   final bool open;
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final p = context.p;
     final base = AppText.body(15, color: p.ink, height: 1.6);
     final bold = base.copyWith(fontWeight: FontWeight.w800, color: p.primaryText);
@@ -303,6 +310,8 @@ class FaqTile extends StatelessWidget {
                         Divider(height: 1, color: p.border),
                         const SizedBox(height: 12),
                         Text.rich(TextSpan(children: faqSpans(faq.answer, base: base, bold: bold))),
+                        const SizedBox(height: 14),
+                        FaqActions(faq: faq),
                       ],
                     ),
                   )
@@ -310,6 +319,103 @@ class FaqTile extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Under an open answer: Save, Share, the source (when the CMS has published one) and Ask Senior.
+class FaqActions extends ConsumerWidget {
+  const FaqActions({super.key, required this.faq});
+  final LegalFaq faq;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.p;
+    final saved = ref.watch(savedFaqsProvider.select((l) => l.any((x) => x.id == faq.id)));
+
+    Widget chip({required Key key, required String icon, required String label, required VoidCallback onTap, bool fill = false, Color? color}) => Pressable(
+          key: key,
+          onTap: onTap,
+          semanticLabel: label,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: p.border)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Sym(icon, size: 18, color: color ?? p.ink, fill: fill),
+              const SizedBox(width: 6),
+              Text(label, style: AppText.body(14, w: FontWeight.w700, color: color ?? p.ink)),
+            ]),
+          ),
+        );
+
+    Widget? chipSource() => chip(
+            key: ValueKey('faq-source-${faq.id}'),
+            icon: 'link',
+            label: faq.sourceLabel,
+            color: faq.sourceUri == null ? null : p.primary,
+            onTap: () async {
+              final u = faq.sourceUri;
+              if (u == null) {
+                showToast(context, 'Source: ${faq.sourceLabel}', icon: 'link');
+                return;
+              }
+              final ok = await ref.read(faqOpenUrlProvider)(u);
+              if (!ok && context.mounted) showToast(context, 'Could not open the link', icon: 'info');
+            },
+          );
+
+    final source = faq.hasSource ? chipSource() : null;
+    // Save, Share and Ask Senior always sit on one line: if the phone is narrow they shrink a little instead of wrapping.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            chip(
+              key: ValueKey('faq-save-${faq.id}'),
+              icon: 'bookmark',
+              label: saved ? 'Saved' : 'Save',
+              fill: saved,
+              color: saved ? p.primary : null,
+              onTap: () {
+                final now = ref.read(savedFaqsProvider.notifier).toggle(faq);
+                showToast(context, now ? 'Saved. Find it under Saved, FAQs' : 'Removed from Saved', icon: 'bookmark');
+              },
+            ),
+            const SizedBox(width: 8),
+            chip(
+              key: ValueKey('faq-share-${faq.id}'),
+              icon: 'ios_share',
+              label: 'Share',
+              onTap: () async {
+                try {
+                  await ref.read(faqShareProvider)(faqShareText(faq), faq.question);
+                } catch (_) {
+                  if (context.mounted) showToast(context, 'Could not open sharing on this device', icon: 'info');
+                }
+              },
+            ),
+            const SizedBox(width: 8),
+            Pressable(
+              key: ValueKey('faq-ask-${faq.id}'),
+              onTap: () => context.push(R.ask, extra: faq),
+              semanticLabel: 'Ask Senior',
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(12)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Pic(Img.owlAvatar, size: 26),
+                  const SizedBox(width: 6),
+                  Text('Ask Senior', style: AppText.body(14, w: FontWeight.w700, color: Colors.white)),
+                ]),
+              ),
+            ),
+          ]),
+        ),
+        if (source != null) ...[const SizedBox(height: 8), source],
+      ],
     );
   }
 }
