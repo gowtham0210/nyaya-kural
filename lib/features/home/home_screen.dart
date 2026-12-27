@@ -225,15 +225,16 @@ class HomeScreen extends ConsumerWidget {
   static Widget _pad(Widget w) => Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: w);
 
   static Future<void> _openChest(BuildContext context, WidgetRef ref) async {
-    final prog = ref.read(progressProvider);
-    if (prog.openedChest) {
+    var coins = dailyChestCoins;
+    // Once the server pays rewards it alone decides: the day (its clock, not the phone's), that today's daily quiz was
+    // finished, the amount and that it is paid once. This device's own record must not block the request then (it can be
+    // left over from an earlier day). Before that, this device keeps its own record, as it always did.
+    final serverDecides = ref.read(serverSyncProvider.notifier).serverRewards && BackendAuth.instance.signedIn;
+    if (!serverDecides && ref.read(progressProvider).openedChest) {
       showToast(context, 'Chest already opened today', icon: 'redeem');
       return;
     }
-    var coins = dailyChestCoins;
-    // Once the server pays rewards it alone decides: the day (its clock, not the phone's), that today's daily quiz was
-    // finished, the amount and that it is paid once. Before that, this device keeps its own record, as it always did.
-    if (ref.read(serverSyncProvider.notifier).serverRewards && BackendAuth.instance.signedIn) {
+    if (serverDecides) {
       final r = await ref.read(dailyChestProvider.notifier).claim();
       if (!context.mounted) return;
       switch (r.state) {

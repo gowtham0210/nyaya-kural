@@ -11,6 +11,7 @@ import 'package:nyaya_kural/data/remote/token_store.dart';
 import 'package:nyaya_kural/data/repositories/content_source.dart';
 import 'package:nyaya_kural/features/home/chest_countdown.dart';
 import 'package:nyaya_kural/state/app_state.dart';
+import 'package:nyaya_kural/state/progress_state.dart' show Progress;
 import 'package:nyaya_kural/state/daily_chest.dart';
 import 'package:nyaya_kural/state/server_sync.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -211,5 +212,11 @@ void main() {
       c.invalidate(dailyChestProvider);
       expect(c.read(dailyChestProvider).info, isNull);
     });
+  });
+
+  test("yesterday's opened daily chest is not 'already opened' today", () {
+    const p = Progress(openedChest: true);
+    expect(Progress.fromJson(p.toJson(), sameDay: true).openedChest, isTrue, reason: 'same day: still opened');
+    expect(Progress.fromJson(p.toJson(), sameDay: false).openedChest, isFalse, reason: 'a new day: the chest is available again');
   });
 }

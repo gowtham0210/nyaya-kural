@@ -131,7 +131,8 @@ class Progress {
         for (final m in (j['mistakes'] as List? ?? const []))
           MistakeEntry(questionId: (m as Map)['q'] as String, status: m['s'] as String, when: m['w'] as String, kind: m['k'] as String? ?? MistakeEntry.mistakePractice, lessonId: m['l'] as String?, at: m['t'] as String?),
       ],
-      openedChest: b('openedChest'),
+      // Today's chest only: a chest opened on an earlier day must not read as "already opened" today.
+      openedChest: sameDay && b('openedChest'),
       claimedChests: {...?(j['claimedChests'] as List?)?.cast<String>()},
       botWon: n('botWon', 0),
       botLost: n('botLost', 0),
