@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nyaya_kural/app/routes.dart';
 import 'package:nyaya_kural/data/repositories/content_source.dart';
+import 'package:nyaya_kural/state/app_state.dart' show HomeDemo;
 
 import 'back_navigation_test.dart' show boot, where;
 
@@ -83,7 +84,8 @@ void main() {
   });
 
   testWidgets('Home keeps its Daily Quiz and Continue learning; Full path goes to the Path tab', (t) async {
-    final r = await boot(t, R.home, []);
+    // Home's layout depends on the time of day (streak-at-risk after 6 pm), so the everyday one is pinned here.
+    final r = await boot(t, R.home, [], settings: '{"onboarded":true,"signedIn":true,"sound":false,"haptics":false,"homeDemo":${HomeDemo.normal.index}}');
     expect(find.text('Start daily quiz'), findsOneWidget);
     expect(find.text('Continue learning'), findsOneWidget);
     await t.tap(find.text('Full path'));

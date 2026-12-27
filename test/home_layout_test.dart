@@ -16,7 +16,8 @@ Future<void> leave(WidgetTester t) async {
 
 void main() {
   Future<void> openHome(WidgetTester t) async {
-    SharedPreferences.setMockInitialValues({'settings_v1': '{"onboarded":true,"signedIn":true}'});
+    // Home's layout depends on the time of day (streak-at-risk after 6 pm), so the everyday one is pinned here.
+    SharedPreferences.setMockInitialValues({'settings_v1': '{"onboarded":true,"signedIn":true,"homeDemo":${HomeDemo.normal.index}}'});
     final p = await SharedPreferences.getInstance();
     t.view.physicalSize = const Size(430, 1000);
     t.view.devicePixelRatio = 1;
