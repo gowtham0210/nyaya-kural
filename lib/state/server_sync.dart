@@ -185,7 +185,8 @@ class ServerSync extends Notifier<int> {
           zone: mine['zone'] as String? ?? 'safe',
           entries: [
             for (final x in board?.items ?? const <Map<String, dynamic>>[])
-              LeagueEntry(rank: (x['rank'] as num?)?.toInt() ?? 0, name: x['name'] as String? ?? 'Learner', city: x['city'] as String? ?? '', xp: (x['points'] as num?)?.toInt() ?? 0, you: x['isMe'] == true, avatarUrl: ApiConfig.avatarUrl(x['avatarUrl'] as String? ?? ''))
+              // No points yet means no rank yet.
+              LeagueEntry(rank: ((x['points'] as num?) ?? 0) > 0 ? (x['rank'] as num?)?.toInt() ?? 0 : 0, name: x['name'] as String? ?? 'Learner', city: x['city'] as String? ?? '', xp: (x['points'] as num?)?.toInt() ?? 0, you: x['isMe'] == true, avatarUrl: ApiConfig.avatarUrl(x['avatarUrl'] as String? ?? ''))
           ],
         ));
   }

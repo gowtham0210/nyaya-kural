@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_colors.dart';
+
 
 /// Vector streak flame (replaces the cartoon PNG). Gently flickers when [animate].
 class FlameIcon extends StatefulWidget {
@@ -125,7 +127,7 @@ class _FlamePainter extends CustomPainter {
   bool shouldRepaint(_FlamePainter o) => o.t != t || o.lit != lit;
 }
 
-/// Original "red vs blue" boxing-glove illustration for 1v1 battles.
+/// Original boxing-glove illustration for 1v1 battles, in the app's colours: deep indigo against red.
 /// Drawn in code, so it scales cleanly and carries no watermark.
 class GloveBadge extends StatelessWidget {
   const GloveBadge({super.key, this.size = 48});
@@ -139,7 +141,7 @@ class _VsGlovesPainter extends CustomPainter {
   _VsGlovesPainter({required this.showVs});
   final bool showVs;
 
-  static const _ink = Color(0xFF1B1530);
+  static const _ink = AppColors.ink;
 
   @override
   void paint(Canvas canvas, Size s) {
@@ -156,28 +158,28 @@ class _VsGlovesPainter extends CustomPainter {
       i == 0 ? burst.moveTo(p.dx, p.dy) : burst.lineTo(p.dx, p.dy);
     }
     burst.close();
-    canvas.drawPath(burst, Paint()..color = const Color(0xFFFFD84A));
+    canvas.drawPath(burst, Paint()..color = AppColors.primaryTint);
     canvas.drawPath(burst, outline);
 
     final gw = w * 0.5;
-    // Red glove, left, punching right.
+    // Indigo glove, left, punching right.
     canvas.save();
     canvas.translate(w * 0.02, h * 0.1);
     canvas.rotate(0.12);
     canvas.scale(gw / 100, gw / 100);
-    _glove(canvas, const Color(0xFFF2554A), const Color(0xFFC62E2E), outline);
+    _glove(canvas, AppColors.primary, AppColors.primaryDark, outline);
     canvas.restore();
-    // Blue glove, right, mirrored.
+    // Red glove, right, mirrored.
     canvas.save();
     canvas.translate(w * 0.98, h * 0.1);
     canvas.rotate(-0.12);
     canvas.scale(-gw / 100, gw / 100);
-    _glove(canvas, const Color(0xFF3B6FE0), const Color(0xFF2347A8), outline);
+    _glove(canvas, const Color(0xFFF2554A), const Color(0xFFC62E2E), outline);
     canvas.restore();
 
     if (showVs) {
       final tp = TextPainter(
-        text: TextSpan(text: 'VS', style: TextStyle(fontFamily: 'PlusJakartaSans', fontWeight: FontWeight.w800, fontSize: h * 0.3, color: const Color(0xFFE5321E), shadows: const [Shadow(color: Colors.white, blurRadius: 0, offset: Offset(1.5, 1.5)), Shadow(color: _ink, blurRadius: 0, offset: Offset(-1, -1))])),
+        text: TextSpan(text: 'VS', style: TextStyle(fontFamily: 'PlusJakartaSans', fontWeight: FontWeight.w800, fontSize: h * 0.3, color: AppColors.primaryDark, shadows: [for (final o in const [Offset(2, 0), Offset(-2, 0), Offset(0, 2), Offset(0, -2), Offset(1.5, 1.5), Offset(-1.5, -1.5), Offset(1.5, -1.5), Offset(-1.5, 1.5)]) Shadow(color: Colors.white, offset: o)])),
         textDirection: TextDirection.ltr,
       )..layout();
       tp.paint(canvas, Offset((w - tp.width) / 2, h - tp.height * 0.95));

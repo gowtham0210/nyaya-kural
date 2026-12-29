@@ -17,10 +17,63 @@ import '../../core/widgets/scaffolds.dart';
 import '../../core/widgets/sym.dart';
 import '../../data/models/learning.dart';
 import '../../state/app_state.dart';
+import '../../state/learning_path.dart';
 import '../../state/server_sync.dart';
 import '../../state/progress_state.dart';
 import '../home/reward_chest.dart';
 import 'lesson_sheet.dart';
+
+bool _claimingChest = false;
+
+/// The chest at the end of a chapter (on the chapter's own path and on the Path map): locked until every lesson is done, then it can be opened once for coins.
+Future<void> openChapterChest(BuildContext context, WidgetRef ref, Chapter ch, {required bool unlocked}) async {
+  final prog = ref.read(progressProvider);
+  if (prog.claimedChests.contains(ch.id)) {
+    showToast(context, 'You already opened this chest', icon: 'redeem');
+    return;
+  }
+  if (!unlocked) {
+    showToast(context, 'Finish all ${ch.lessons.length} lessons to open this chest', icon: 'lock');
+    return;
+  }
+  if (_claimingChest) return;
+  _claimingChest = true;
+  // The backend decides: whether the chapter is finished, how many coins, and that it is paid once.
+  final r = await ref.read(serverSyncProvider.notifier).claimChapterChest(ch.id);
+  _claimingChest = false;
+  if (!context.mounted) return;
+  switch (r.state) {
+    case 'already':
+      ref.read(progressProvider.notifier).claimChapterChest(ch.id);
+      showToast(context, 'You already opened this chest', icon: 'redeem');
+      return;
+    case 'locked':
+      showToast(context, 'Finish all ${ch.lessons.length} lessons online to open this chest', icon: 'lock');
+      return;
+    case 'off':
+      showToast(context, 'Chest rewards are not active yet', icon: 'redeem');
+      return;
+    case 'offline' || 'unknown':
+      showToast(context, 'Could not open the chest. Check your connection and try again', icon: 'redeem');
+      return;
+  }
+  final coins = r.coins;
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => ChestOpenDialog(
+      coins: coins,
+      title: 'Chapter complete!',
+      onCollect: () {
+        // Paid once: the chest is marked opened in the same step as the coins are credited.
+        if (ref.read(progressProvider.notifier).claimChapterChest(ch.id)) {
+          ref.read(userProvider.notifier).applyProgress(coins: coins);
+        }
+        Navigator.pop(ctx);
+      },
+    ),
+  );
+}
 
 /// Winding lesson path for one chapter.
 class ChapterScreen extends ConsumerStatefulWidget {
@@ -100,9 +153,11 @@ class _ChapterState extends ConsumerState<ChapterScreen> with SingleTickerProvid
       }
     }
     int idxCur(Set<String> done) => ch.lessons.indexWhere((l) => !done.contains(l.id));
+    // 2 done, 1 next, 0 locked. Only the next lesson of the whole path is open, so a later chapter is locked throughout.
     int stateIn(Set<String> done, int i) {
-      final cur = idxCur(done);
-      return done.contains(ch.lessons[i].id) ? 2 : (i == cur ? 1 : (cur == -1 || i < cur ? 2 : 0));
+      final id = ch.lessons[i].id;
+      if (done.contains(id)) return 2;
+      return lessonUnlocked(c, {...prog.completedLessons.where((x) => !ch.lessons.any((l) => l.id == x)), ...done}, id) ? 1 : 0;
     }
 
     final doneCount = shown.length;
@@ -158,6 +213,7 @@ class _ChapterState extends ConsumerState<ChapterScreen> with SingleTickerProvid
                       left: xAt(i) - 38,
                       top: i * rowH + 6,
                       child: _Node(
+                        key: Key('lesson-node-${ch.lessons[i].id}'),
                         lesson: ch.lessons[i],
                         from: stateIn(shown, i),
                         to: animating ? stateIn(target, i) : stateIn(shown, i),
@@ -176,7 +232,7 @@ class _ChapterState extends ConsumerState<ChapterScreen> with SingleTickerProvid
                       unlocked: n > 0 && shown.length == n && !animating,
                       opened: prog.claimedChests.contains(ch.id),
                       lessons: n,
-                      onTap: () => _tapChest(ch, unlocked: n > 0 && target.length == n),
+                      onTap: () => openChapterChest(context, ref, ch, unlocked: n > 0 && target.length == n),
                     ),
                   ),
                 ],
@@ -184,58 +240,6 @@ class _ChapterState extends ConsumerState<ChapterScreen> with SingleTickerProvid
             );
           })),
         ],
-      ),
-    );
-  }
-
-  bool _claiming = false;
-
-  /// The chest at the end of the path: locked until every lesson is done, then it can be opened once for coins.
-  Future<void> _tapChest(Chapter ch, {required bool unlocked}) async {
-    final prog = ref.read(progressProvider);
-    if (prog.claimedChests.contains(ch.id)) {
-      showToast(context, 'You already opened this chest', icon: 'redeem');
-      return;
-    }
-    if (!unlocked) {
-      showToast(context, 'Finish all ${ch.lessons.length} lessons to open this chest', icon: 'lock');
-      return;
-    }
-    if (_claiming) return;
-    _claiming = true;
-    // The backend decides: whether the chapter is finished, how many coins, and that it is paid once.
-    final r = await ref.read(serverSyncProvider.notifier).claimChapterChest(ch.id);
-    _claiming = false;
-    if (!mounted) return;
-    switch (r.state) {
-      case 'already':
-        ref.read(progressProvider.notifier).claimChapterChest(ch.id);
-        showToast(context, 'You already opened this chest', icon: 'redeem');
-        return;
-      case 'locked':
-        showToast(context, 'Finish all ${ch.lessons.length} lessons online to open this chest', icon: 'lock');
-        return;
-      case 'off':
-        showToast(context, 'Chest rewards are not active yet', icon: 'redeem');
-        return;
-      case 'offline' || 'unknown':
-        showToast(context, 'Could not open the chest. Check your connection and try again', icon: 'redeem');
-        return;
-    }
-    final coins = r.coins;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => ChestOpenDialog(
-        coins: coins,
-        title: 'Chapter complete!',
-        onCollect: () {
-          // Paid once: the chest is marked opened in the same step as the coins are credited.
-          if (ref.read(progressProvider.notifier).claimChapterChest(ch.id)) {
-            ref.read(userProvider.notifier).applyProgress(coins: coins);
-          }
-          Navigator.pop(ctx);
-        },
       ),
     );
   }
@@ -319,7 +323,7 @@ class _ChapterChest extends StatelessWidget {
 }
 
 class _Node extends StatelessWidget {
-  const _Node({required this.lesson, required this.from, required this.to, required this.t, required this.onTap});
+  const _Node({super.key, required this.lesson, required this.from, required this.to, required this.t, required this.onTap});
   final Lesson lesson;
 
   /// 0 locked, 1 current, 2 done. [from] is what is drawn at t = 0 and [to] at t = 1.
@@ -391,12 +395,11 @@ class _Node extends StatelessWidget {
         disc.animate(onPlay: (c) => c.repeat(reverse: true)).scale(begin: const Offset(1, 1), end: const Offset(1.06, 1.06), duration: 900.ms, curve: Curves.easeInOut),
       ]);
     }
-    final tappable = to != 0 && from != 0;
     return SizedBox(
       width: 76,
       height: 76,
       child: Pressable(
-        onTap: tappable ? onTap : () {},
+        onTap: onTap, // a locked lesson only explains itself: showLessonSheet enforces the order
         semanticLabel: 'Lesson ${lesson.number}: ${lesson.title}',
         child: Center(child: disc),
       ),

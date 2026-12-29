@@ -208,7 +208,9 @@ class _WeekTabState extends ConsumerState<_WeekTab> {
     final tier = LeagueTier.values[user.leagueIndex.clamp(0, 5)];
     final real = table.where((e) => !e.sample).toList();
     final server = ref.watch(serverLeagueProvider);
-    final inZone = rank <= promotionZoneSize;
+    // With no points this week the learner has no rank yet, so is in no zone.
+    final unranked = server != null && server.rank == null;
+    final inZone = !unranked && rank <= promotionZoneSize;
     final cutoff = real.length >= promotionZoneSize ? real[promotionZoneSize - 1].xp : 0;
     final gap = (cutoff - user.weeklyXp + 1).clamp(0, 99999);
     final climb = _climb;
@@ -225,7 +227,7 @@ class _WeekTabState extends ConsumerState<_WeekTab> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('${tier.title} league', style: AppText.heading(20, color: Colors.white)),
                 const SizedBox(height: 2),
-                Text('Rank #$rank of ${real.length} · ${user.weeklyXp} XP', style: AppText.small(color: Colors.white.withValues(alpha: 0.8))),
+                Text(unranked ? 'Not ranked yet' : 'Rank #$rank of ${real.length} · ${user.weeklyXp} XP', style: AppText.small(color: Colors.white.withValues(alpha: 0.8))),
                 const SizedBox(height: 4),
                 Text(server == null ? 'Week ends in 3 days' : _weekEnds(server.secondsLeft), style: AppText.caption(color: AppColors.yellow)),
               ]),
@@ -251,12 +253,13 @@ class _WeekTabState extends ConsumerState<_WeekTab> {
         const SizedBox(height: 18),
         Text('Standings', style: AppText.h2(color: p.ink)),
         const SizedBox(height: 8),
-        if (climb != null)
+        if (table.isEmpty)
+          AppCard(child: Text('No one has earned XP this week yet. Take a quiz to be the first.', style: AppText.small(color: p.muted)))
+        else if (climb != null)
           GroupCard(children: [_ClimbStandings(key: ValueKey(climb.id), entries: real, up: climb, myName: user.name, youKey: _youKey, onDone: _climbDone)])
         else
           GroupCard(children: [
-            for (final (i, e) in table.indexed) ...[
-              if (e.sample && (i == 0 || !table[i - 1].sample)) const _ZoneDivider('Sample profiles, not real learners', AppColors.coinGold, 'info'),
+            for (final e in table) ...[
               _LeagueRow(e, myName: user.name, rowKey: e.you ? _youKey : null),
               if (!e.sample && e.rank == promotionZoneSize) const _ZoneDivider('Promotion zone', AppColors.mint, 'arrow_upward'),
               if (!e.sample && e.rank == real.length - demotionZoneSize) const _ZoneDivider('Demotion zone', AppColors.wrong, 'arrow_downward'),
@@ -401,7 +404,7 @@ class _LeagueRow extends StatelessWidget {
       child: Row(children: [
         SizedBox(
           width: 30,
-          child: e.sample
+          child: e.sample || rank == 0
               ? Text('–', style: AppText.heading(14, w: FontWeight.w700, color: p.muted))
               : medal != null
               ? Container(width: 24, height: 24, alignment: Alignment.center, decoration: BoxDecoration(color: medal, shape: BoxShape.circle), child: Text('$rank', style: AppText.heading(12, w: FontWeight.w800, color: AppColors.ink)))
@@ -413,7 +416,7 @@ class _LeagueRow extends StatelessWidget {
           Avatar(own, size: 34, imageUrl: e.avatarUrl),
         const SizedBox(width: 10),
         Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.body(15, w: e.you ? FontWeight.w800 : FontWeight.w600, color: p.ink))),
-        Text('${e.xp} XP', style: AppText.heading(14, w: FontWeight.w700, color: e.you ? p.primaryText : p.ink)),
+        Text(e.xp > 0 ? '${e.xp} XP' : '', style: AppText.heading(14, w: FontWeight.w700, color: e.you ? p.primaryText : p.ink)),
       ]),
     );
   }
@@ -680,10 +683,20 @@ class _LobbyState extends ConsumerState<BattleLobbyScreen> {
         ],
       ]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Center(child: GloveBadge(size: 150)),
-        Center(child: Text('Pick your battlefield', style: AppText.h1(color: p.ink))),
-        const SizedBox(height: 4),
-        Center(child: Text('5 questions, 15 seconds each. A real match is scored by the server and counts for rankings. Some matches do not count towards rankings.', textAlign: TextAlign.center, style: AppText.bodyText(color: p.muted))),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF5B3FD9), Color(0xFF3A2A9E)]),
+            boxShadow: [BoxShadow(color: const Color(0xFF3A2A9E).withValues(alpha: 0.28), blurRadius: 16, offset: const Offset(0, 7))],
+          ),
+          child: Column(children: [
+            const GloveBadge(size: 128),
+            const SizedBox(height: 6),
+            Text('Pick your battlefield', textAlign: TextAlign.center, style: AppText.h1(color: Colors.white)),
+          ]),
+        ),
         const SizedBox(height: 20),
         Wrap(spacing: 10, runSpacing: 10, children: [
           for (final t in topics) FilterPill(t.$1, icon: t.$2, selected: topic == t.$1, onTap: () => setState(() => topic = t.$1)),
@@ -693,7 +706,7 @@ class _LobbyState extends ConsumerState<BattleLobbyScreen> {
           child: Row(children: [
             Avatar(user.name, size: 44, imageUrl: user.pictureUrl),
             const SizedBox(width: 12),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(user.name, style: AppText.heading(16, color: p.ink)), Text('${user.battlesWon + ref.watch(progressProvider.select((p) => p.botWon))}W ${user.battlesLost + ref.watch(progressProvider.select((p) => p.botLost))}L · ${user.weeklyXp} XP this week', style: AppText.caption(color: p.muted, w: FontWeight.w500))])),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(user.name, style: AppText.heading(16, color: p.ink)), Text('${user.battlesWon + ref.watch(progressProvider.select((p) => p.botWon))}W ${user.battlesLost + ref.watch(progressProvider.select((p) => p.botLost))}L ${user.weeklyXp > 0 ? ' · ${user.weeklyXp} XP this week' : ''}', style: AppText.caption(color: p.muted, w: FontWeight.w500))])),
           ]),
         ),
       ]),
@@ -815,7 +828,7 @@ class _MatchState extends ConsumerState<BattleMatchScreen> {
               const SizedBox(height: 14),
               MatchStage(
                 myName: user.name.trim().isEmpty ? 'You' : user.name,
-                mySub: '${user.weeklyXp} XP',
+                mySub: user.weeklyXp > 0 ? '${user.weeklyXp} XP' : '',
                 myPicture: user.pictureUrl,
                 matched: !searching,
                 paused: failed,

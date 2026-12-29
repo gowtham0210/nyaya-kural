@@ -158,8 +158,8 @@ void main() {
       expect(continueChapter(content, {...firstDone, second.lessons.first.id}), second);
     });
 
-    test('a chapter that was started is continued before one that was not', () {
-      expect(continueChapter(content, {second.lessons.first.id}), second, reason: 'second is in progress, first is untouched');
+    test('progress in a later chapter does not skip the earlier one', () {
+      expect(continueChapter(content, {second.lessons.first.id}), first, reason: 'chapters are learned in order');
     });
 
     test('with every chapter finished it shows the last one', () {
@@ -187,6 +187,7 @@ void main() {
       expect(find.textContaining('Review lesson'), findsNothing);
       final n = second.lessons.indexWhere((l) => !c.read(progressProvider).completedLessons.contains(l.id)) + 1;
       expect(find.text('Continue lesson $n'), findsOneWidget);
+      await t.pump(const Duration(seconds: 1)); // let the entry animations of anything just built run
     });
   });
 }

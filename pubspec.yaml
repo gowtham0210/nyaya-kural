@@ -38,6 +38,7 @@ flutter:
   assets:
     # Supplied by the design team (kept in place, never copied or modified).
     - assets/app/
+    - assets/path/
     # Short sound effects synthesised by tool/gen_sfx.py.
     - assets/sfx/
     # Nyaya Kural - Legal FAQs logo (cropped from the supplied Home screen design).

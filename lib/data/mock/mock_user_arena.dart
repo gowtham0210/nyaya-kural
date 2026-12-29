@@ -69,7 +69,7 @@ const List<Opponent> mockOpponents = [
 
 const List<AppNotification> mockNotifications = [
   AppNotification(id: 'n1', kind: 'streak', title: 'Your 12-day streak ends tonight', body: 'One 2-minute quiz keeps it alive.', when: '1 h ago', route: '/quiz/daily'),
-  AppNotification(id: 'n2', kind: 'league', title: 'You\'re 1 spot from the promotion zone', body: 'Earn 70 XP to pass Priya and enter the top 7.', when: '3 h ago', route: '/arena'),
+  AppNotification(id: 'n2', kind: 'league', title: 'The league week ends on Sunday', body: 'Keep earning XP to climb the table.', when: '3 h ago', route: '/arena'),
   AppNotification(id: 'n3', kind: 'tip', title: 'Judgment of the day', body: 'K.S. Puttaswamy v. Union of India (2017)', when: '9:00 am', route: '/discover/judgment/puttaswamy'),
   AppNotification(id: 'n4', kind: 'exam', title: 'Mock 4 is ready for you', body: 'Your CLAT mini mock for this week is live.', when: 'Yesterday', route: '/mock'),
   AppNotification(id: 'n5', kind: 'battle', title: 'Rahul K. challenged you', body: 'BNS and BNSS · 5 rounds · 15 sec each', when: 'Yesterday', route: '/battle'),

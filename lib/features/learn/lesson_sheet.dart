@@ -10,6 +10,7 @@ import '../../core/widgets/media.dart';
 import '../../core/widgets/sym.dart';
 import '../../data/models/learning.dart';
 import '../../state/app_state.dart';
+import '../../state/learning_path.dart';
 import '../../state/lesson_pass.dart';
 import '../../state/progress_state.dart';
 import '../quiz/quiz_plans.dart';
@@ -17,6 +18,10 @@ import '../quiz/quiz_plans.dart';
 /// Bottom sheet with lesson details and a Start button.
 void showLessonSheet(BuildContext context, WidgetRef ref, Lesson lesson) {
   final c = ref.read(contentProvider);
+  if (!lessonUnlocked(c, ref.read(progressProvider).completedLessons, lesson.id)) {
+    showToast(context, lockedLessonMessage, icon: 'lock');
+    return;
+  }
   final chapter = c.chapter(lesson.chapterId)!;
   final subject = c.subject(chapter.subjectId)!;
   final done = ref.read(progressProvider).completedLessons.contains(lesson.id);

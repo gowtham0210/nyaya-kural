@@ -9,6 +9,7 @@ import '../../data/models/discover.dart';
 import '../../data/models/learning.dart';
 import '../../data/repositories/content_source.dart';
 import '../../state/app_state.dart';
+import '../../state/learning_path.dart';
 import '../../state/progress_state.dart';
 import '../../state/quiz_state.dart';
 
@@ -132,6 +133,11 @@ void launchQuiz(BuildContext context, WidgetRef ref, QuizConfig config, {bool re
   final limited = !isPro && prog.setsUsed >= prog.dailyLimit && config.kind != QuizKind.daily && config.kind != QuizKind.review && config.kind != QuizKind.warmup;
   if (limited) {
     context.push(R.pro, extra: 'limit');
+    return;
+  }
+  // Lessons are sequential: no screen, card or link may start one that is still locked.
+  if (config.kind == QuizKind.lesson && config.lessonId != null && !lessonUnlocked(ref.read(contentProvider), prog.completedLessons, config.lessonId!)) {
+    showToast(context, lockedLessonMessage, icon: 'lock');
     return;
   }
   if (config.questionIds.isEmpty) {

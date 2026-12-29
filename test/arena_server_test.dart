@@ -50,7 +50,7 @@ void main() {
       if (path == '/me/exam-attempts') return ok([]);
       if (path == '/me/achievements') return ok(achievements);
       if (path == '/me/league') return ok(myLeague);
-      if (path.startsWith('/leaderboards/league/')) return ok(board);
+      if (path.startsWith('/leagues/') && path.contains('/members')) return ok(board);
       if (path == '/battles' && req.method == 'GET') return accountRequired ? err(403, 'ACCOUNT_REQUIRED') : ok(openBattles);
       if (path == '/battles' && req.method == 'POST') {
         await Future<void>.delayed(createDelay);
@@ -122,18 +122,32 @@ void main() {
   }
 
   group('leagues', () {
-    test('real learners keep the backend ranks and sample profiles are labelled, unranked and appended', () async {
+    test('at the start of a week members with no XP yet are still listed, without a rank', () async {
+      final c = await boot();
+      addTearDown(c.dispose);
+      myLeague = {'league': {'index': 0}, 'rank': null, 'points': 0, 'participants': 1, 'zone': 'safe', 'season': {'secondsLeft': 600000}};
+      board = [
+        {'rank': 1, 'name': 'Zed', 'city': 'X', 'points': 20, 'isMe': false},
+        {'rank': 2, 'name': 'Me', 'city': 'Y', 'points': 0, 'isMe': true},
+        {'rank': 2, 'name': 'Kit', 'city': 'Z', 'points': 0, 'isMe': false},
+      ];
+      await c.read(serverSyncProvider.notifier).pull();
+      final real = c.read(leagueTableProvider);
+      expect(real.map((e) => e.name), ['Zed'], reason: 'names without XP are not listed, the learner\'s own included');
+      expect(real.map((e) => e.rank), [1]);
+      expect(calls.any((r) => r.url.path.endsWith('/leagues/0/members')), isTrue);
+    });
+
+    test('the table holds only the real learners, with the backend ranks: no sample profiles', () async {
       final c = await boot();
       addTearDown(c.dispose);
       await c.read(serverSyncProvider.notifier).pull();
       final t = c.read(leagueTableProvider);
-      final real = t.where((e) => !e.sample).toList();
-      expect(real.map((e) => e.rank), [1, 2, 3]);
-      expect(real.map((e) => e.name), ['Zed', 'Me', 'Kit']);
-      expect(t.length, leagueTableSize);
-      expect(t.skip(3).every((e) => e.sample && e.rank == 0), isTrue);
+      expect(t.map((e) => e.rank), [1, 2, 3]);
+      expect(t.map((e) => e.name), ['Zed', 'Me', 'Kit']);
+      expect(t.every((e) => !e.sample), isTrue);
       expect(c.read(myRankProvider), 2);
-      expect(c.read(realLeagueCountProvider), 3, reason: 'sample profiles are never counted as learners');
+      expect(c.read(realLeagueCountProvider), 3, reason: 'only real learners are counted');
       expect(c.read(userProvider).weeklyXp, 40);
     });
 

@@ -39,9 +39,10 @@ class ArenaApi {
   // ---- leagues
   Future<Map<String, dynamic>?> myLeague() async => _map(await _call('GET', '/me/league'));
 
-  /// The standings of one league this week (real learners only).
+  /// Everyone in one league this week (real learners only): ranked by points, then those who have none yet. The weekly
+  /// leaderboard would list only learners who already earned XP, which leaves the Arena almost empty when a week starts.
   Future<({List<Map<String, dynamic>> items, Map<String, dynamic> meta})?> leagueBoard(int tier) async {
-    final r = await _auth.call('GET', '/leaderboards/league/$tier?limit=50');
+    final r = await _auth.call('GET', '/leagues/$tier/members?limit=50');
     if (r.status != 200 || r.data is! List) return null;
     return (items: [for (final x in r.data as List) (x as Map).cast<String, dynamic>()], meta: const <String, dynamic>{});
   }

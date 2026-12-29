@@ -22,7 +22,7 @@ import '../../state/app_state.dart';
 import '../../state/progress_state.dart';
 import '../../state/quiz_state.dart';
 import '../../state/subject_progress.dart';
-import '../home/home_widgets.dart' show QuickTile;
+import '../home/home_widgets.dart' show AskSeniorFab, QuickTile;
 import '../quiz/quiz_plans.dart';
 
 /// Practice tab.
@@ -48,8 +48,9 @@ class PracticeScreen extends ConsumerWidget {
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        child: Stack(children: [ListView(
+          // The last subject row scrolls clear of the floating Ask Senior button.
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 72),
           children: [
             TabTitle(context.t('Practice')),
             Pressable(
@@ -163,6 +164,8 @@ class PracticeScreen extends ConsumerWidget {
             ],
           ],
         ),
+        const Positioned(right: 16, bottom: 8, child: AskSeniorFab()),
+        ]),
       ),
     );
   }

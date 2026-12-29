@@ -21,6 +21,7 @@ import '../../core/widgets/surfaces.dart';
 import '../../core/widgets/sym.dart';
 import '../../data/models/learning.dart';
 import '../../data/remote/backend_auth.dart';
+import '../../state/arena_server_state.dart';
 import '../../state/app_state.dart';
 import '../../state/daily_chest.dart';
 import '../../state/server_sync.dart';
@@ -70,8 +71,8 @@ class HomeScreen extends ConsumerWidget {
     final greeting = now.hour < 12 ? 'Good morning' : (now.hour < 17 ? 'Good afternoon' : 'Good evening');
 
     final day1 = v == HomeVariant.day1;
-    // Day 1 starts with Constitution basics; after that, the chapter the learner is on (the next one once a chapter is done).
-    final chapter = (day1 ? c.chapter('coi-basics') : null) ?? continueChapter(c, prog.completedLessons) ?? c.chapters.first;
+    // The chapter the learner is on (the first one on day 1; the next one once a chapter is done).
+    final chapter = continueChapter(c, day1 ? const {} : prog.completedLessons) ?? c.chapters.first;
     final subject = c.subject(chapter.subjectId)!;
     final done = day1 ? <String>{} : prog.completedLessons;
 
@@ -204,9 +205,10 @@ class HomeScreen extends ConsumerWidget {
         _pad(_MeetSeniorCard()),
       ]);
     }
-    // The page ends where its content ends. The only room kept is what the floating Ask Senior button covers (52 px high, 14 px from the
-    // bottom) plus a small gap, so the last card is never hidden behind it and there is no empty white page below it.
-    children.add(const SizedBox(height: 72));
+    // The page ends where its content ends. The court updates finish with a row of dots, so a little room is enough there to keep
+    // their Read button clear of the floating Ask Senior button; other endings are full-width cards and need its height.
+    final endsWithDots = v == HomeVariant.normal && c.feed.any((f) => f.court.isNotEmpty);
+    children.add(SizedBox(height: endsWithDots ? 24 : 68));
 
     return Scaffold(
       backgroundColor: p.bg,
@@ -215,7 +217,7 @@ class HomeScreen extends ConsumerWidget {
         child: Stack(
           children: [
             ListView(padding: EdgeInsets.zero, children: children),
-            const Positioned(right: 16, bottom: 14, child: AskSeniorFab()),
+            const Positioned(right: 16, bottom: 8, child: AskSeniorFab()),
           ],
         ),
       ),
@@ -326,6 +328,12 @@ class _LeagueEndsCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.p;
+    final server = ref.watch(serverLeagueProvider);
+    final table = ref.watch(leagueTableProvider);
+    final rank = server?.rank;
+    final tier = LeagueTier.values[(server?.tierIndex ?? 0).clamp(0, LeagueTier.values.length - 1)];
+    // The points of the last learner in the promotion zone, when there is one and the learner is below it.
+    final gap = table.length >= promotionZoneSize && (rank == null || rank > promotionZoneSize) ? table[promotionZoneSize - 1].xp - (server?.points ?? 0) + 1 : 0;
     return AppCard(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -333,21 +341,23 @@ class _LeagueEndsCard extends ConsumerWidget {
         children: [
           Row(
             children: [
-              const LeagueBadge(LeagueTier.high, size: 48),
+              LeagueBadge(tier, size: 48),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('League ends Sunday', style: AppText.heading(17, color: p.ink)),
-                    Text("You're #8 · top 7 get promoted", style: AppText.small(color: p.muted, w: FontWeight.w400)),
+                    Text(rank == null ? 'Not ranked yet · top $promotionZoneSize get promoted' : "You're #$rank · top $promotionZoneSize get promoted", style: AppText.small(color: p.muted, w: FontWeight.w400)),
                   ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Text('Earn 70 XP to pass Priya and enter the promotion zone.', style: AppText.small(color: p.muted, w: FontWeight.w400)),
+          if (gap > 0) ...[
+            const SizedBox(height: 10),
+            Text('Earn $gap XP to enter the promotion zone.', style: AppText.small(color: p.muted, w: FontWeight.w400)),
+          ],
           const SizedBox(height: 12),
           AppButton('View league table', kind: BtnKind.tint, height: 48, onPressed: () => context.go(R.arena)),
         ],

@@ -20,6 +20,7 @@ import '../../core/widgets/sym.dart';
 import '../../data/models/arena.dart';
 import '../../data/models/discover.dart';
 import '../../data/models/learning.dart';
+import '../../state/arena_server_state.dart';
 import '../../state/app_state.dart' show userProvider;
 import '../../state/chat_state.dart' show chatProvider;
 import '../../core/motion/motion.dart' show reducedMotion;
@@ -181,6 +182,9 @@ class LeagueSnippet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.p;
     final table = ref.watch(leagueTableProvider);
+    final server = ref.watch(serverLeagueProvider);
+    final tier = LeagueTier.values[(server?.tierIndex ?? 0).clamp(0, LeagueTier.values.length - 1)];
+    final left = Duration(seconds: server?.secondsLeft ?? 0);
     // The learner has no row until the server ranks them (no XP yet this week), and the table may have fewer than three rows.
     final me = table.where((e) => e.you).firstOrNull;
     final List<LeagueEntry> rows;
@@ -198,14 +202,14 @@ class LeagueSnippet extends ConsumerWidget {
         children: [
           Row(
             children: [
-              const LeagueBadge(LeagueTier.high, size: 44),
+              LeagueBadge(tier, size: 44),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('High Court League', style: AppText.heading(17, color: p.ink)),
-                    Text('Ends in 2d 6h', style: AppText.small(color: p.muted, w: FontWeight.w400)),
+                    Text('${tier.title} League', style: AppText.heading(17, color: p.ink)),
+                    Text('Ends in ${left.inDays}d ${left.inHours % 24}h', style: AppText.small(color: p.muted, w: FontWeight.w400)),
                   ],
                 ),
               ),
@@ -345,8 +349,8 @@ class QuickTile extends StatelessWidget {
 /// What the floating owl is called for screen readers and the long-press tooltip (the words are not drawn on the button).
 const askSeniorLabel = 'Ask Senior – AI Legal Assistant';
 
-/// The floating Ask Senior button: just the owl, so the owl itself is the assistant's face. A slow, soft glow breathes around it to
-/// say "an assistant lives here"; while Senior is working on a reply it breathes faster and three small dots appear.
+/// The floating Ask Senior button: the owl in a circle, with a thought bubble and an "AI" tag so the picture itself says it is an
+/// AI that thinks. A soft glow breathes around it; while Senior is working on a reply everything moves faster and the bubble fills.
 class AskSeniorFab extends ConsumerStatefulWidget {
   const AskSeniorFab({super.key});
 
@@ -417,7 +421,8 @@ class _AskSeniorFabState extends ConsumerState<AskSeniorFab> with SingleTickerPr
                     padding: const EdgeInsets.all(4),
                     child: const ClipOval(child: Pic(Img.owlAvatar, size: size - 8, fit: BoxFit.cover)),
                   ),
-                  if (thinking) const Positioned(top: -6, right: -6, child: _ThinkingDots()),
+                  Positioned(top: -20, left: -18, child: _ThoughtBubble(busy: thinking)),
+                  const Positioned(bottom: -6, child: _AiTag()),
                 ],
               );
             },
@@ -428,16 +433,19 @@ class _AskSeniorFabState extends ConsumerState<AskSeniorFab> with SingleTickerPr
   }
 }
 
-/// Three small dots that rise and fall in turn: "Senior is working on it".
-class _ThinkingDots extends StatefulWidget {
-  const _ThinkingDots();
+/// A small thought bubble over the owl with three dots that rise and fall in turn: it is thinking.
+class _ThoughtBubble extends StatefulWidget {
+  const _ThoughtBubble({required this.busy});
+
+  /// True while a reply is being worked on.
+  final bool busy;
 
   @override
-  State<_ThinkingDots> createState() => _ThinkingDotsState();
+  State<_ThoughtBubble> createState() => _ThoughtBubbleState();
 }
 
-class _ThinkingDotsState extends State<_ThinkingDots> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+class _ThoughtBubbleState extends State<_ThoughtBubble> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500));
   bool _started = false;
 
   @override
@@ -449,28 +457,73 @@ class _ThinkingDotsState extends State<_ThinkingDots> with SingleTickerProviderS
   }
 
   @override
+  void didUpdateWidget(_ThoughtBubble old) {
+    super.didUpdateWidget(old);
+    if (old.busy == widget.busy || reducedMotion(context)) return;
+    _c.duration = Duration(milliseconds: widget.busy ? 800 : 1500);
+    _c.repeat();
+  }
+
+  @override
   void dispose() {
     _c.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Container(
-        key: const Key('ask-senior-thinking'),
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-        decoration: BoxDecoration(color: AppColors.yellow, borderRadius: BorderRadius.circular(99), border: Border.all(color: AppColors.ink, width: 2)),
-        child: AnimatedBuilder(
-          animation: _c,
-          builder: (_, _) => Row(mainAxisSize: MainAxisSize.min, children: [
-            for (var i = 0; i < 3; i++)
-              Padding(
-                padding: EdgeInsets.only(left: i == 0 ? 0 : 3),
-                child: Transform.translate(
-                  offset: Offset(0, -2.5 * math.max(0.0, math.sin((_c.value * 2 * math.pi) - i * 0.9))),
-                  child: Container(width: 4.5, height: 4.5, decoration: const BoxDecoration(color: AppColors.ink, shape: BoxShape.circle)),
-                ),
+  Widget build(BuildContext context) {
+    final p = context.p;
+    final fill = widget.busy ? AppColors.primary : p.raised;
+    final dot = widget.busy ? Colors.white : p.primary;
+    Widget puff(double size) => Container(width: size, height: size, decoration: BoxDecoration(color: fill, shape: BoxShape.circle, border: Border.all(color: AppColors.primary, width: 1.2)));
+    return IgnorePointer(
+      child: SizedBox(
+        key: widget.busy ? const Key('ask-senior-thinking') : const Key('ask-senior-bubble'),
+        width: 46,
+        height: 32,
+        child: Stack(children: [
+          Positioned(
+            left: 0,
+            top: 0,
+            child: Container(
+              width: 38,
+              height: 22,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(99), border: Border.all(color: AppColors.primary, width: 1.5), boxShadow: [BoxShadow(color: AppColors.ink.withValues(alpha: 0.18), blurRadius: 8, offset: const Offset(0, 3))]),
+              child: AnimatedBuilder(
+                animation: _c,
+                builder: (_, _) => Row(mainAxisSize: MainAxisSize.min, children: [
+                  for (var i = 0; i < 3; i++)
+                    Padding(
+                      padding: EdgeInsets.only(left: i == 0 ? 0 : 3),
+                      child: Transform.translate(
+                        offset: Offset(0, -2.5 * math.max(0.0, math.sin((_c.value * 2 * math.pi) - i * 0.9))),
+                        child: Container(width: 4.5, height: 4.5, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
+                      ),
+                    ),
+                ]),
               ),
-          ]),
+            ),
+          ),
+          // The trail of small puffs that makes it a thought, not speech.
+          Positioned(left: 29, top: 20, child: puff(7)),
+          Positioned(left: 37, top: 27, child: puff(4.5)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// The "AI" tag under the owl.
+class _AiTag extends StatelessWidget {
+  const _AiTag();
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+          decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(99), border: Border.all(color: Colors.white, width: 1.5)),
+          child: Text('AI', style: AppText.heading(10, color: Colors.white).copyWith(letterSpacing: 1, height: 1.2)),
         ),
       );
 }
